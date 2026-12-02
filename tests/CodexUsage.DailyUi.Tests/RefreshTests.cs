@@ -16,6 +16,62 @@ internal static partial class Program
 {
     private static void TestRefreshAndExit()
     {
+        foreach (var language in new[] { LanguagePreference.EnUS, LanguagePreference.ZhCN })
+        {
+            Test($"tray startup caption follows the current read state ({language})", window =>
+            {
+                window.Configure(new PanelSettings(1, ThemePreference.Light, language));
+                var first = new TaskCompletionSource<DailySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var second = new TaskCompletionSource<DailySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var reads = 0;
+                var app = Application.Current ?? throw new InvalidOperationException("UI test application is not running");
+                var home = Path.Combine(Path.GetTempPath(), "daily-ui-tray-" + Guid.NewGuid().ToString("N"));
+                using var controller = new DailyController(app, window, home, demo: false, settingsStore: null, settingsResult: null,
+                    readSnapshot: _ => ++reads == 1 ? first.Task : second.Task);
+                var tray = GetControllerTray(controller);
+                var chinese = language == LanguagePreference.ZhCN;
+                var title = chinese ? "Codex 用量" : "Codex Usage";
+                var waiting = chinese ? "等待数据" : "Waiting";
+                var reading = chinese ? "正在读取" : "Refreshing";
+                var zeroTotal = chinese ? "今日总 token 0" : "Daily total 0 tokens";
+                var finalTotal = chinese ? "今日总 token 280" : "Daily total 280 tokens";
+
+                try
+                {
+                    Require(tray.Visible && tray.Text == "CodexDaily", $"Unexpected initial registration caption: {tray.Text}");
+
+                    controller.Start();
+                    Require(tray.Text == $"{title} · {waiting}", $"Unexpected waiting caption: {tray.Text}");
+
+                    PumpUntil(() => reads == 1, "The initial tray read did not start");
+                    Require(tray.Text.Contains(reading, StringComparison.Ordinal) && !tray.Text.Contains(waiting, StringComparison.Ordinal),
+                        $"Unexpected reading caption: {tray.Text}");
+
+                    first.SetResult(CurrentTraySnapshot() with { InputTokens = 0, OutputTokens = 0, AverageTps = null });
+                    WaitForRefresh(controller);
+                    Require(tray.Text.StartsWith($"{title} · {zeroTotal} · —", StringComparison.Ordinal) &&
+                        !tray.Text.Contains(reading, StringComparison.Ordinal), $"Unexpected zero caption: {tray.Text}");
+
+                    RefreshMenuItem(controller, chinese ? "刷新统计" : "Refresh statistics").PerformClick();
+                    PumpUntil(() => reads == 2, "The explicit tray read did not start");
+                    Require(tray.Text.Contains(zeroTotal, StringComparison.Ordinal) && tray.Text.Contains(reading, StringComparison.Ordinal),
+                        $"The read dropped the last known zero: {tray.Text}");
+
+                    second.SetResult(CurrentTraySnapshot() with { InputTokens = 200, OutputTokens = 80, AverageTps = 40.0 / 9.0 });
+                    WaitForRefresh(controller);
+                    Require(tray.Text.StartsWith($"{title} · {finalTotal} · ≈4.4 t/s", StringComparison.Ordinal) &&
+                        !tray.Text.Contains(waiting, StringComparison.Ordinal) && !tray.Text.Contains(reading, StringComparison.Ordinal),
+                        $"Unexpected populated caption: {tray.Text}");
+                    RequireCopyLine(window.CopyText, chinese ? "总 token: 280" : "Total tokens: 280");
+                }
+                finally
+                {
+                    first.TrySetCanceled();
+                    second.TrySetCanceled();
+                }
+            });
+        }
+
         Test("resume and coalesced refreshes settle after a failed redraw", window =>
         {
             var firstRead = new TaskCompletionSource<DailySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -138,6 +194,12 @@ internal static partial class Program
             }
             finally { read.TrySetCanceled(); }
         });
+    }
+
+    private static DailySnapshot CurrentTraySnapshot()
+    {
+        var now = DateTimeOffset.Now;
+        return Fixture() with { Day = DateOnly.FromDateTime(now.LocalDateTime), UpdatedAt = now };
     }
 
     private static DailyController CreateRefreshTestController(DailyWindow window,

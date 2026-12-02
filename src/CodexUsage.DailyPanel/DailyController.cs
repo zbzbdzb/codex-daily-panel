@@ -85,7 +85,8 @@ internal sealed class DailyController : IDisposable
         _menu.Items.Add(_strings["Folder"], null, (_, _) => OpenFolder());
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(_strings["Exit"], null, async (_, _) => await ExitAsync());
-        _tray = new Forms.NotifyIcon { Icon = _icon, Text = _strings["Title"] + " · " + _strings["Waiting"], ContextMenuStrip = _menu, Visible = true };
+        // Explorer can retain the initial tooltip as part of the accessible name.
+        _tray = new Forms.NotifyIcon { Icon = _icon, Text = "CodexDaily", ContextMenuStrip = _menu, Visible = true };
         _tray.MouseDown += (_, e) =>
         {
             if (e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right)
@@ -107,7 +108,13 @@ internal sealed class DailyController : IDisposable
         StyleMenu();
     }
 
-    public void Start() { _window.Hide(); RequestRefresh(RefreshReason.Initial); _timer.Start(); }
+    public void Start()
+    {
+        _window.Hide();
+        _tray.Text = _strings["Title"] + " · " + _strings["Waiting"];
+        RequestRefresh(RefreshReason.Initial);
+        _timer.Start();
+    }
 
     private void BeginRefresh()
     {
