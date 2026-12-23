@@ -23,6 +23,7 @@ internal sealed class DailyController : IDisposable
     private readonly Func<CancellationToken, Task<DailySnapshot>> _readSnapshot;
     private readonly Action<DailyPresentationState, DateTimeOffset, TimeZoneInfo> _renderState;
     private readonly Action _shutdown;
+    private readonly Func<TrayPopupAnchor> _captureAnchor;
     private readonly string _home;
     private readonly bool _demo;
     private readonly Forms.NotifyIcon _tray;
@@ -52,11 +53,12 @@ internal sealed class DailyController : IDisposable
         PanelSettingsStore? settingsStore, PanelSettingsResult? settingsResult,
         Func<CancellationToken, Task<DailySnapshot>>? readSnapshot = null,
         Action<DailyPresentationState, DateTimeOffset, TimeZoneInfo>? renderState = null,
-        Action? shutdown = null)
+        Action? shutdown = null, Func<TrayPopupAnchor>? captureAnchor = null)
     {
         _window = window;
         _renderState = renderState ?? window.SetState;
         _shutdown = shutdown ?? app.Shutdown;
+        _captureAnchor = captureAnchor ?? TrayPopupPlacement.CaptureAnchor;
         _home = Path.GetFullPath(home);
         _demo = demo;
         _settingsStore = settingsStore;
@@ -69,7 +71,7 @@ internal sealed class DailyController : IDisposable
         _readSnapshot = readSnapshot ?? ReadFromMonitorAsync;
         _icon = CreateIcon();
         _menu = new Forms.ContextMenuStrip();
-        _menu.Items.Add(_strings["Open"], null, (_, _) => _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ShowPopup)));
+        _menu.Items.Add(_strings["Open"], null, (_, _) => _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ShowFromTray)));
         _menu.Items.Add(_strings["Copy"], null, (_, _) => Copy());
         _menu.Items.Add(_strings["Refresh"], null, (_, _) => BeginRefresh());
         _pauseItem = new Forms.ToolStripMenuItem(_strings["Pause"]) { CheckOnClick = true };
@@ -90,7 +92,7 @@ internal sealed class DailyController : IDisposable
         _tray.MouseDown += (_, e) =>
         {
             if (e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right)
-                _lastTrayPressAnchor = TrayPopupPlacement.CaptureAnchor();
+                _lastTrayPressAnchor = _captureAnchor();
         };
         _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) TogglePopup(); };
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(10) };
@@ -224,7 +226,8 @@ internal sealed class DailyController : IDisposable
     public void RequestShow()
     {
         if (_exiting || _window.Dispatcher.HasShutdownStarted) return;
-        _window.Dispatcher.BeginInvoke(new Action(ShowPopup));
+        // A second launch can follow a monitor or DPI change since the last tray click.
+        _window.Dispatcher.BeginInvoke(new Action(() => ShowPopup(null)));
     }
 
     public void HandleOperationFailure(Exception exception)
@@ -290,11 +293,13 @@ internal sealed class DailyController : IDisposable
     private void TogglePopup()
     {
         if (_exiting) return;
-        if (_popupInteraction.ShouldOpen(_window.IsVisible, TimestampMs)) ShowPopup();
+        if (_popupInteraction.ShouldOpen(_window.IsVisible, TimestampMs)) ShowFromTray();
         else _window.Hide();
     }
 
-    private void ShowPopup()
+    private void ShowFromTray() => ShowPopup(_lastTrayPressAnchor);
+
+    private void ShowPopup(TrayPopupAnchor? trayPress)
     {
         if (_exiting) return;
         TryRefreshView();
@@ -303,7 +308,7 @@ internal sealed class DailyController : IDisposable
         {
             // A context-menu action runs after the cursor has left the icon. Keep
             // the actual tray press location for placement and toggle suppression.
-            var anchor = _lastTrayPressAnchor ?? TrayPopupPlacement.CaptureAnchor();
+            var anchor = trayPress ?? _captureAnchor();
             _lastPopupAnchor = anchor;
             var scale = anchor.Dpi / 96d;
             var maximumWidth = Math.Max(1, anchor.WorkingArea.Width / scale - 16);

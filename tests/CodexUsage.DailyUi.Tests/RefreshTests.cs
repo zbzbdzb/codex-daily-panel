@@ -16,6 +16,26 @@ internal static partial class Program
 {
     private static void TestRefreshAndExit()
     {
+        Test("activation follows the current display even after a previous tray press", window =>
+        {
+            Configure(window, "Light", "EnUS");
+            var oldDisplay = new TrayPopupAnchor(new(-12020, -12050), new(-13800, -13040, 1800, 1040), 144);
+            var currentDisplay = new TrayPopupAnchor(new(-16020, -16050), new(-17280, -16900, 1280, 900), 96);
+            using var controller = new DailyController(Application.Current, window, Path.GetTempPath(), true,
+                null, null, captureAnchor: () => currentDisplay);
+            var type = typeof(DailyController);
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            type.GetField("_lastTrayPressAnchor", fields)!.SetValue(controller, oldDisplay);
+            var placed = type.GetField("_lastPopupAnchor", fields)!;
+            window.Hide();
+            RefreshMenuItem(controller, "Open daily statistics").PerformClick();
+            PumpUntil(() => window.IsVisible, "The tray menu failed to open");
+            Require(oldDisplay.Equals(placed.GetValue(controller)), "A menu action lost the actual press position");
+            window.Hide();
+            controller.RequestShow();
+            PumpUntil(() => window.IsVisible, "The activation did not reach the window");
+            Require(currentDisplay.Equals(placed.GetValue(controller)), "Activation reused the previous display or DPI");
+        });
         foreach (var language in new[] { LanguagePreference.EnUS, LanguagePreference.ZhCN })
         {
             Test($"tray startup caption follows the current read state ({language})", window =>
