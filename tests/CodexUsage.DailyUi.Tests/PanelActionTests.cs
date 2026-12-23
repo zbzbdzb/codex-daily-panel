@@ -145,5 +145,16 @@ internal static partial class Program
             Require(amount.Text == "0" && y >= 0 && y + amount.ActualHeight <= scroll.ActualHeight,
                 "After marking, the result is outside the viewport");
         }, new DailyWindow(() => Now, _ => { }));
+        Test("tray icon is recognizable at Windows notification size", window =>
+        {
+            using var controller = CreateCopyTestController(window, LanguagePreference.EnUS);
+            var icon = GetControllerTray(controller).Icon ?? throw new InvalidOperationException("Missing tray icon");
+            using var tile = icon.ToBitmap();
+            var center = tile.GetPixel(tile.Width / 2, tile.Height / 2);
+            var inset = tile.GetPixel(tile.Width / 8, tile.Height / 2);
+            Require(center.A > 240 && center.R > 240 && center.G > 240 && center.B > 240 &&
+                inset.A > 240 && inset.B > inset.R && tile.GetPixel(0, 0).A < 40,
+                "Expected white bars on the same rounded blue tile used by the panel");
+        });
     }
 }

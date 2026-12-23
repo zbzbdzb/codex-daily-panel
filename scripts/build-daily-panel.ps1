@@ -69,7 +69,7 @@ try {
 <Project>
  <Target Name="CodexCaptureCompilation" BeforeTargets="CoreCompile">
   <MakeDir Directories="$(CodexEvidenceDirectory)/$(MSBuildProjectName)" />
-  <WriteLinesToFile File="$(CodexEvidenceDirectory)/$(MSBuildProjectName)/sources.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" />
+  <WriteLinesToFile File="$(CodexEvidenceDirectory)/$(MSBuildProjectName)/sources.txt" Lines="@(Compile->'%(FullPath)');@(Page->'%(FullPath)');@(EmbeddedResource->'%(FullPath)')" Overwrite="true" />
   <WriteLinesToFile File="$(CodexEvidenceDirectory)/$(MSBuildProjectName)/references.txt" Lines="@(ReferencePath->'%(FullPath)')" Overwrite="true" />
   <WriteLinesToFile File="$(CodexEvidenceDirectory)/$(MSBuildProjectName)/project.txt" Lines="$(MSBuildProjectFullPath);$(TargetFramework);$(NETCoreSdkVersion);$(RuntimeFrameworkVersion);$(AssemblyName);$(InformationalVersion)" Overwrite="true" />
  </Target>

@@ -5,7 +5,6 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -412,21 +411,9 @@ internal sealed class DailyController : IDisposable
 
     private static Icon CreateIcon()
     {
-        using var bitmap = new Bitmap(32, 32);
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var brush = new SolidBrush(Color.FromArgb(0, 132, 255));
-            graphics.FillRectangle(brush, 4, 16, 5, 11);
-            graphics.FillRectangle(brush, 12, 6, 5, 21);
-            graphics.FillRectangle(brush, 20, 11, 5, 16);
-            graphics.FillRectangle(brush, 3, 29, 25, 2);
-        }
-        var handle = bitmap.GetHicon();
-        try { using var borrowed = Icon.FromHandle(handle); return (Icon)borrowed.Clone(); }
-        finally { DestroyIcon(handle); }
+        using var stream = typeof(DailyController).Assembly.GetManifestResourceStream("CodexDaily.ico")
+            ?? throw new InvalidOperationException("Missing CodexDaily icon.");
+        using var icon = new Icon(stream, Forms.SystemInformation.SmallIconSize);
+        return (Icon)icon.Clone();
     }
-
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(IntPtr icon);
 }

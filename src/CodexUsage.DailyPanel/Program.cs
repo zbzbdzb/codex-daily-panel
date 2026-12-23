@@ -71,6 +71,9 @@ internal static class Program
             {
                 window.Update(DemoSnapshot(), true);
                 window.ShowInTaskbar = false;
+                window.ShowActivated = false;
+                window.Left = -32000;
+                window.Top = -32000;
                 window.Show();
                 window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
                 window.UpdateLayout();
