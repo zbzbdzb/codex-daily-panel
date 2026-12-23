@@ -1,79 +1,69 @@
 # CodexDaily
 
-Windows 托盘统计面板，用于查看本机 Codex 今日根会话的 token 小计、扣除首 token 与工具等待后的估算平均 TPS、活动时长和周额度日志快照。
+在 Windows 托盘里看今天的 Codex 用量。在开始一段工作前点一下**记下当前值**，回来就能看到这段时间输入、输出和总 token 各变了多少。
 
-## 版本、来源与验收记录
+[下载 Windows x64 便携版](https://github.com/zbzbdzb/codex-daily-panel/releases)　·　[使用说明](docs/daily-panel-usage.md)　·　[English quick start](docs/daily-panel-usage.md#english-quick-start)
 
-实际交付身份由同目录的 `BUILD-PROVENANCE.json` 和 `--version` 标识。先确认版本、源码提交、tree 与交付类型，再在本项目 GitHub Releases 的对应版本及其关联 PR 中查询验收摘要、构建与成员哈希、CI 结果和已知限制。源码说明、候选目录或标签名称本身不代表验收或发布通过；不同提交、tree 或包的结果不能直接互用。
+<p>
+  <img src="docs/images/daily-zh.png" width="350" alt="浅色中文面板，显示今日总量、输入输出、速度和周额度">
+  <img src="docs/images/change-en.png" width="350" alt="Dark panel showing a change of 140 tokens since the mark">
+</p>
 
-对应发布的最终结果由 PR / Release 文本和附件记录。仓库中的[3a16 历史候选记录](docs/v020-validation-status.md)固定描述该候选及其当时状态，不追写后续候选的验收进度。
+*两张图都使用合成数据。左图展示今日概览，右图展示标记后的变化。*
 
-## v0.2.0 接口与界面
+## 开始使用
 
-面板提供以下功能；受测范围和实际交互结果请核对对应交付的验收记录：
+1. 在 [Releases](https://github.com/zbzbdzb/codex-daily-panel/releases) 的 v0.2.0 发布页选择 `CodexDaily-v0.2.0-win-x64.zip`，把整个 ZIP 解压到新文件夹。自包含版已带运行时。保留同目录的 DLL、说明和许可文件。
+2. 双击 `CodexDaily.exe`。在任务栏通知区域点击蓝底白色柱状图。图标可能收在 **∧** 中。再次运行同一日志目录的程序也能打开已有面板。
+3. 看一眼日期和状态。无数据时，先在 Codex 完成一轮对话，或用文件夹按钮检查日志目录，按 **F5** 刷新。需要浅色、深色或切换英文时，展开**外观与语言**。
 
-- 主题选择跟随系统、浅色或深色；语言选择跟随系统、简体中文或 English，保存主题与语言偏好。
-- 总 token、输入/输出、估算速度与净处理时间、周额度快照分层显示；明细和范围可展开，小工作区可滚动，底部操作保持独立。
-- 读取/暂停/退出与 Partial/无数据/过期分开显示。刷新失败保留原快照日期与更新时间；新的 Partial 快照显示新的可核验小计。
-- 暂停停止新的自动触发，在途读取可完成；手动刷新仍可用，忙时重复手动请求合并成至多一次后续刷新，恢复会请求刷新。
-- 普通模式按当前用户及规范化日志 home 限定实例；同 home 再次启动发送本地激活请求。不同设置目录不能绕过实例限制。
-- 增加 `--settings-dir`、`--help` 和 `--version`；保留既有 demo、render、snapshot 与数字字段合同。
-
-详细操作、准确参数规则及默认设置位置见[使用说明](docs/daily-panel-usage.md)。
-
-## 环境与启动
-
-产品目标为 Windows x64、.NET 10。框架依赖构建需要 .NET 10 Windows Desktop Runtime；自包含 win-x64 交付携带其运行时。先检查 `BUILD-PROVENANCE.json` 的 `selfContained`，不要仅凭 EXE 文件名或许可文件判断。完整保留同一交付目录中的 EXE、DLL、运行时与说明，避免混用不同构建。
-
-支持目标与已验证环境需分别核对。对应版本的 PR / Release 验收记录应列明 Windows 版本、显示比例、机器及多屏范围；未列明的环境不推定为已经验证。
-
-日志路径优先级是显式 `--codex-home`、非空白 `CODEX_HOME`、用户目录下的 `.codex`。普通模式读取选定 home 的 `sessions` 和 `archived_sessions`。合成隔离示例中的目录须提前新建，并检查目录及祖先无指向真实数据的链接：
+也可以在解压目录的 PowerShell 里直接打开面板。
 
 ```powershell
-.\CodexDaily.exe --codex-home .\synthetic-home --settings-dir .\synthetic-settings
-.\CodexDaily.exe --demo --settings-dir .\synthetic-demo-settings
-.\CodexDaily.exe --help
-.\CodexDaily.exe --version
+.\CodexDaily.exe --show
 ```
 
-启动后驻留托盘；点击图标展开，Esc、点击外部或隐藏按钮收起。退出使用电源按钮或托盘菜单。只读日志不会写回 Codex，但偏好设置会写入专用设置目录；demo 也会读取所选设置，隔离演示应传入设置目录。
+只想试用界面时，运行 `.\CodexDaily.exe --demo --show` 查看合成数据。要选择自己的日志目录，例如 `D:\CodexHome`，可运行 `.\CodexDaily.exe --show --codex-home "D:\CodexHome"`。
 
-## 数值含义与限制
+## 日常操作
 
-token按请求身份去重和有效修订统计，输入包含缓存、输出包含推理，不能再次加上这两个子集。总 token 为输入与输出之和；未知显示 `—`，已知为零才显示 `0`。No data 不证明没有用量。
+| 想做什么 | 在面板中操作 |
+| --- | --- |
+| 看这段时间的变化 | 有读数后点**记下当前值**。如果总量从 420 变为 560，会看到 `+140`，并列出输入和输出的变化。 |
+| 重新开始或结束比较 | 点**重新标记**更换起点，或点**清除**回到普通统计。隐藏面板会保留标记，退出或跨越本地午夜会清除。 |
+| 复制准确读数 | 点击**复制统计**或按 **Ctrl+C**。包含完整整数、时间、统计范围和数据状态。有标记时还会带上变化和起止读数时间。 |
+| 控制刷新 | 在面板或托盘右键菜单暂停、恢复自动刷新。暂停时仍可按 **F5** 单次刷新。暂停只影响本面板。 |
+| 收起和退出 | **Esc**、右上角的 **×** 或点击外部可收起面板。底部电源按钮或托盘菜单的**退出面板**会结束程序。 |
 
-对同一组合格完成回合：
+## 数字怎么读
 
-```text
-净处理时间 = 回合总耗时 − 首 token 等待与工具等待区间的并集
-估算平均 TPS = 对应回合输出 token 总量 ÷ 净处理秒数总量
-```
+- **统计范围**为选定日志目录中的本机根会话。其他窗口的用量、延迟写入和修订也会影响变化值。变化可以为负。任一端统计不完整时，仅比较两次可核验的小计。读取失败、旧日期或读数时间倒退时，面板暂停显示差值。
+- **总 token** 等于输入加输出。同一请求按身份去重并处理修订。输入已含缓存，输出已含推理。未知显示 `—`，只有确知为零才显示 `0`。面板最多纳入两个来源目录合计 32 个合格日志文件，达到第 33 个时会显示限制和小计。
+- **估算速度**用合格完成回合的输出量除以这组回合的净处理秒数。计算净时间时，首 token 等待和工具等待重叠的部分只扣一次。数值仍会受到推理、网络和调度影响。展开**明细与统计范围**可看计时覆盖、缓存命中率和活动时长。
+- **周额度**来自本机日志快照。进度条显示剩余比例。到期或缺少可靠记录时，面板收起进度条并说明状态。程序不查询实时账号额度。
 
-TTFT来自整轮日志字段，未必等同可见首字；工具等待按可靠配对的时间戳估算，重叠只扣一次。缺失、冲突、不可归属或非正净时间不纳入；剩余时间可能包含推理、网络和调度，不能称实时或纯解码TPS。
+## 日志和偏好
 
-活动时长是有效区间在本地今日及当前时刻范围内的并集，包含等待，不证明后台持续运行或人工工作时长。周额度只是本机日志快照，不查询实时账号额度。只汇总可识别根会话，不包括子代理、云任务未落地数据、其他机器或完整服务端账单。
+普通模式优先使用 `--codex-home`，其次使用非空的 `CODEX_HOME`，最后使用当前用户目录下的 `.codex`。面板只读其中的 `sessions` 和 `archived_sessions`。子代理、云端未落地数据、其他设备和完整账号账单不在统计范围内。
 
-缺失依据仍影响当前统计时保留 Partial；证据恢复或不再影响当前统计后解除对应提示。其他原因仍可使整体保持 Partial；Partial=false也不证明账单完整。历史资格依据只在当前monitor实例中保留，不回填缺失数值或活动区间。
+主题和语言默认保存在 `%LOCALAPPDATA%\CodexDaily\settings.json`。用 `--settings-dir` 可以指定独立配置目录。标记与用量比较仅在进程内保存。复制和导出会按你的操作写入剪贴板或指定文件，分享前请检查内容。
 
-## 构建与来源
+## 构建与验证
 
-源码固定 SDK10.0.402，构建检查所选主机含.NETCore/WindowsDesktop10.0.13；产品与历史Core构建分开。先提交并保持干净工作区，使用全新输出目录：
+目标为 Windows x64。自包含包携带 .NET 10，框架依赖版本需要 .NET 10 Windows Desktop Runtime。构建使用 SDK 10.0.402，并核验运行时 10.0.13。SDK 9.0.318 独立复现历史 Core，九个原始 C# 文件和冻结 DLL 保持原字节。产品使用 .NET 10 从源码编译。
+
+先提交改动并保持工作区干净，使用全新的输出目录。详见[构建说明](docs/build-v020.md)和[第三方许可](THIRD_PARTY_NOTICES.md)。
 
 ```powershell
+$env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 pwsh -NoProfile -File scripts/build-daily-panel.ps1 `
   -DotNetExecutable <SDK10-dotnet.exe> `
   -LegacyDotNetExecutable <SDK9-dotnet.exe> `
   -OutputDirectory <new-candidate-directory>
 ```
 
-默认得到框架依赖Release及构建时证据，不生成ZIP。最终自包含构建使用显式 `-Package -RuntimeFeed <verified-local-feed>`，不允许SkipTests。脚本不上传或发布。细节见[构建与来源](docs/build-v020.md)。
+默认构建生成框架依赖版及验证证据。自包含交付另加 `-Package -RuntimeFeed <verified-local-feed>`，必须运行测试。构建脚本不上传或发布文件。
 
-九个Core原始C#文件及冻结DLL保留原字节；SDK9.0.318的历史两次重建与冻结值比较，.NET10产品从源码另行编译，不要求新DLL等于旧哈希。第三方来源及随包许可见[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，历史可选集成参考不表示当前面板调用那些工作流。
+用包内的 `BUILD-PROVENANCE.json` 和 `--version` 核对构建来源。对应版本发布页记录受测 ZIP 的校验和、Windows 环境与验收范围。窗口渲染比例和物理显示器 DPI 分开记录。持续运行结果只覆盖实测时段。源码与包在最终验收前冻结，后续结果写入对应 PR 和 Release。PR #1 与 [3a16 历史候选记录](docs/v020-validation-status.md) 只适用于对应的历史版本。
 
-历史验证曾由SDK自动生成并安装ASP.NET Core HTTPS开发证书，没有撤销或清理证据。后续设置 `DOTNET_GENERATE_ASPNET_CERTIFICATE=false` 不抹去该事件；运行dotnet前应禁用后续自动生成。后续禁用不能被描述为此前没有系统变化。
-
-## 验证记录的使用
-
-逻辑测试、辅助WPF、渲染矩阵和普通EXE分别提供不同范围的证据，不能互相替代。验收记录应把实际剪贴板/托盘、物理DPI、数值退出码及持续资源观察绑定到受测提交、产物哈希和时间；限定时长的观察不能证明长期无泄漏。PR #1 及[3a16 历史候选记录](docs/v020-validation-status.md)保留原版本的修复、失败与证据边界，不作为其他版本的验收证明。
-
-源码、包内说明、许可与完整交付须在最终构建和8小时观察之前冻结。后续验收摘要、合并/tag和下载复核结果写入对应 PR / Release 及附件；不为追记进度修改已经受测的源码树或归档。
+历史 SDK 验证曾自动生成并安装 ASP.NET Core HTTPS 开发证书，未核到撤销或清理记录。后续构建禁用了自动生成。应用的移除流程不处理历史开发证书。
