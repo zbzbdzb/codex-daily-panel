@@ -25,10 +25,16 @@ public sealed class DailyWindow : Window
     private readonly TextBlock _counts = Label("", 12), _timing = Label("", 12), _note = Label("", 12), _updated = Label("", 11);
     private readonly TextBlock _copyLabel = Label("", 14, true);
     private readonly Button _copyButton, _refreshButton;
+    private readonly Button _markButton, _resetMarkButton, _clearMarkButton;
+    private readonly StackPanel _changePanel = new() { Margin = new Thickness(0, 8, 0, 0) };
+    private readonly TextBlock _changeRange = Label("", 12), _changeTotal = Label("", 19, true);
+    private readonly TextBlock _changeInput = Label("", 13), _changeOutput = Label("", 13), _changeNote = Label("", 12);
+    private UsageMark? _mark;
+    private UsageChange? _change;
     private readonly ComboBox _themeChoice = new(), _languageChoice = new();
     private readonly DispatcherTimer _copyFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Expander _details;
-    private readonly Func<DateTimeOffset> _getCopyTime;
+    private readonly Func<DateTimeOffset> _getCurrentTime;
     private readonly Action<string> _writeClipboard;
     private DailyPresentationState _state = new();
     private PanelSettings _settings = new();
@@ -41,14 +47,14 @@ public sealed class DailyWindow : Window
     public event Action? FolderRequested;
     public event Action? ExitRequested;
     public event Action<PanelSettings>? SettingsChanged;
-    public string CopyText => DailyPresentationFormatting.Copy(_state.Project(_now, _zoneInfo), _strings, _zoneInfo, _demo);
+    public string CopyText => FormatCopy(_state.Project(_now, _zoneInfo));
     public PanelSettings Settings => _settings;
 
     public DailyWindow() : this(() => DateTimeOffset.Now, Clipboard.SetText) { }
 
-    internal DailyWindow(Func<DateTimeOffset> getCopyTime, Action<string> writeClipboard)
+    internal DailyWindow(Func<DateTimeOffset> getCurrentTime, Action<string> writeClipboard)
     {
-        _getCopyTime = getCopyTime;
+        _getCurrentTime = getCurrentTime;
         _writeClipboard = writeClipboard;
         Width = 460; Height = 640; MinWidth = 300; MinHeight = 280;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true;
@@ -84,7 +90,22 @@ public sealed class DailyWindow : Window
         DockPanel.SetDock(footer, Dock.Bottom); layout.Children.Add(footer);
 
         var body = new StackPanel();
-        var totalContent = new StackPanel(); totalContent.Children.Add(LocalLabel("Total", 12)); totalContent.Children.Add(_total); totalContent.Children.Add(_totalExact);
+        var totalContent = new StackPanel();
+        var totalRow = new DockPanel();
+        var markActions = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        _markButton = MarkButton("MarkUsage");
+        _resetMarkButton = MarkButton("ResetUsageMark");
+        _clearMarkButton = MarkButton("ClearUsageMark", clear: true);
+        _clearMarkButton.Margin = new Thickness(0, 4, 0, 0);
+        markActions.Children.Add(_markButton);
+        markActions.Children.Add(_resetMarkButton);
+        markActions.Children.Add(_clearMarkButton);
+        DockPanel.SetDock(markActions, Dock.Right);
+        totalRow.Children.Add(markActions);
+        totalRow.Children.Add(TokenBlock("Total", _total, _totalExact));
+        totalContent.Children.Add(totalRow);
+        BuildChangePanel();
+        totalContent.Children.Add(_changePanel);
         body.Children.Add(Card(totalContent)); SetId(_total, "TotalTokens");
         var tokenGrid = TwoColumns(TokenBlock("Input", _input, _inputExact), TokenBlock("Output", _output, _outputExact));
         tokenGrid.Margin = new Thickness(0, 8, 0, 12); body.Children.Add(tokenGrid); SetId(_input,"TotalInput"); SetId(_output,"TotalOutput");
@@ -158,6 +179,7 @@ public sealed class DailyWindow : Window
         ((UIElement)_activity.Parent).Visibility=_activity.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
         _quality.SetResourceReference(TextBlock.ForegroundProperty,value?.IsPartial==true || view.IsStale ? "Panel.Warning" : "Panel.Secondary");
         Tokens(_total,_totalExact,DailyFormatting.TotalTokens(value?.InputTokens,value?.OutputTokens));
+        RenderUsageChange(view);
         Tokens(_input,_inputExact,value?.InputTokens); Tokens(_output,_outputExact,value?.OutputTokens);
         _tps.Text=DailyFormatting.Tps(value?.AverageTps); _processing.Text=DailyFormatting.Duration(value?.ProcessingSeconds);
         _processing.ToolTip=DailyPresentationFormatting.Seconds(value?.ProcessingSeconds,_strings);
@@ -188,6 +210,66 @@ public sealed class DailyWindow : Window
         _copyButton.IsEnabled=!_state.IsExiting;
         return view;
     }
+    private Button MarkButton(string key, bool clear = false)
+    {
+        var button = ActionButton(LocalLabel(key, 13, true), key, key);
+        button.MinHeight = 30;
+        button.Click += (_, _) =>
+        {
+            if (_state.IsExiting) return;
+            _now = _getCurrentTime();
+            if (clear) _mark = null;
+            else if (UsageMark.From(_state.Project(_now, _zoneInfo), _zoneInfo) is { } reading && reading.CanFollow(_mark))
+                _mark = reading;
+            RenderState();
+        };
+        return button;
+    }
+
+    private void BuildChangePanel()
+    {
+        SetId(_changePanel, "UsageChange");
+        SetId(_changeRange, "UsageChangeRange"); SetId(_changeTotal, "UsageChangeTotal");
+        SetId(_changeInput, "UsageChangeInput"); SetId(_changeOutput, "UsageChangeOutput");
+        SetId(_changeNote, "UsageChangeNote");
+        _changePanel.Children.Add(LocalLabel("UsageChange", 13, true));
+        _changePanel.Children.Add(_changeRange);
+        _changeTotal.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Accent");
+        _changePanel.Children.Add(_changeTotal);
+        var parts = new WrapPanel();
+        _changeInput.Margin = new Thickness(0, 0, 12, 0);
+        parts.Children.Add(_changeInput); parts.Children.Add(_changeOutput);
+        _changePanel.Children.Add(parts);
+        _changeNote.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Warning");
+        _changePanel.Children.Add(_changeNote);
+        _changePanel.Children.Add(LocalLabel("UsageScope", 12));
+    }
+
+    private void RenderUsageChange(DailyPresentationProjection view)
+    {
+        if (_mark?.Day != view.CurrentDay) _mark = null;
+        var reading = UsageMark.From(view, _zoneInfo);
+        _change = _mark?.Compare(reading, _zoneInfo, _strings);
+        _markButton.Visibility = _mark is null ? Visibility.Visible : Visibility.Collapsed;
+        _markButton.IsEnabled = reading is not null;
+        _resetMarkButton.Visibility = _clearMarkButton.Visibility = _changePanel.Visibility =
+            _mark is null ? Visibility.Collapsed : Visibility.Visible;
+        _resetMarkButton.IsEnabled = reading?.CanFollow(_mark) == true;
+        _clearMarkButton.IsEnabled = !_state.IsExiting;
+        _changeRange.Text = _change?.Range ?? "";
+        _changeTotal.Text = _change?.Total ?? "";
+        _changeInput.Text = _change?.Input ?? "";
+        _changeOutput.Text = _change?.Output ?? "";
+        _changeNote.Text = _change?.Note ?? "";
+        _changeNote.Visibility = _changeNote.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private string FormatCopy(DailyPresentationProjection view)
+    {
+        var text = DailyPresentationFormatting.Copy(view, _strings, _zoneInfo, _demo);
+        return _change is null ? text : text + Environment.NewLine + _change.CopyText(_strings);
+    }
+
     private void PreferencesSelected(object sender, SelectionChangedEventArgs args)
     {
         if(_updatingPreferences || _themeChoice.SelectedItem is not ComboBoxItem theme || _languageChoice.SelectedItem is not ComboBoxItem language) return;
@@ -204,11 +286,11 @@ public sealed class DailyWindow : Window
     {
         if (_state.IsExiting) return null;
         // The copy action may occur between timer ticks or after midnight while paused.
-        _now = _getCopyTime();
+        _now = _getCurrentTime();
         var view = RenderState();
         try
         {
-            _writeClipboard(DailyPresentationFormatting.Copy(view, _strings, _zoneInfo, _demo));
+            _writeClipboard(FormatCopy(view));
             _copyLabel.Text = _strings["Copied"];
         }
         catch(ExternalException) { _copyLabel.Text=_strings["CopyFailed"]; }

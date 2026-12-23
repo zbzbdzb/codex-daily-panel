@@ -28,6 +28,7 @@ internal static partial class Program
             app.Shutdown();
             return result;
         }
+        TestUsageMarks();
         Test("reading does not hide partial quality", window =>
         {
             Configure(window, "Light", "EnUS");
