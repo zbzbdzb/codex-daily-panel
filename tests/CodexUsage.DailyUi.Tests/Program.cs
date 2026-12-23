@@ -241,7 +241,8 @@ internal static partial class Program
             Require(window.CopyText.Contains("75% remaining"),"Valid quota missing");
             window.SetState(state,Now.AddMinutes(1),Zone);
             Require(!window.CopyText.Contains("75% remaining") && window.CopyText.Contains("weekly log snapshot has expired"),"Expired quota retained");
-            Require(Texts(window).Contains("No valid weekly snapshot"),"UI/copy expiry mismatch");
+            Require(Texts(window).Contains("Snapshot expired") && window.CopyText.Contains("Weekly log snapshot: Snapshot expired"),
+                "UI/copy expiry mismatch");
         });
         Test("language changes localize visible reasons and copy together", window =>
         {

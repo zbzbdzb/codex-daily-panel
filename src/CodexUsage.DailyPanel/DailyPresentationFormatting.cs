@@ -18,6 +18,9 @@ internal static class DailyPresentationFormatting
         var offset = zone.GetUtcOffset(day.ToDateTime(TimeOnly.MinValue));
         return strings["LocalTime"] + " · UTC" + (offset < TimeSpan.Zero ? "−" : "+") + offset.Duration().ToString(@"hh\:mm", CultureInfo.InvariantCulture);
     }
+    internal static string WeeklyUnavailable(DailyPresentationProjection view, DailyStrings strings) =>
+        strings[view.Issues.Any(x => x.Code == DailyIssueCodes.WeeklyExpired) ? "ExpiredWeekly" : "NoWeekly"];
+
     internal static string Quality(DailyPresentationProjection view, DailyStrings strings)
     {
         var values = new List<string>();
@@ -81,7 +84,7 @@ internal static class DailyPresentationFormatting
             text.AppendLine(strings.Format("Observed", Stamp(weekly.ObservedAt, zone)));
             text.AppendLine(strings.Format("Reset", weekly.ResetsAt is { } resets ? Stamp(resets, zone) : strings["Unavailable"]));
         }
-        else Line("Weekly", strings["NoWeekly"]);
+        else Line("Weekly", WeeklyUnavailable(view, strings));
         text.AppendLine(strings["NotLive"]); text.AppendLine(strings["Scope"]); text.AppendLine(strings["Subsets"]);
         text.AppendLine(strings["TpsExplanation"]); text.AppendLine(strings["TpsLimit"]);
         Line("Status", string.Join(" · ", new[] { Activity(view, strings, demo), Quality(view, strings) }.Where(x => x.Length > 0)));

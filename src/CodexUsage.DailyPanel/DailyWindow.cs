@@ -224,7 +224,7 @@ public sealed partial class DailyWindow : Window
         }
         else
         {
-            _weekly.Text = _strings["NoWeekly"];
+            _weekly.Text = DailyPresentationFormatting.WeeklyUnavailable(view, _strings);
             _weekly.FontSize = 12;
             _weekly.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Secondary");
             _weeklyObserved.Text = _weeklyReset.Text = "";

@@ -333,8 +333,8 @@ public static class DailyAggregator
                 ? $"；平均 TPS 仅含 {timedTurns} 个可核验完成回合，另有 {unavailableTiming} 个回合缺少同日可靠耗时、首字、工具配对或对账"
                 : "；完成回合缺少同日可靠耗时、首字、工具配对或对账，处理时长与 TPS 暂不可用";
         if (issues.Count > 0) status += "；统计不完整：" + string.Join("、", issues.Order(StringComparer.Ordinal));
-        var weekly = LatestWeekly(rows.OfType<QuotaEvent>(), now, out var multipleWeekly);
-        if (multipleWeekly) status += "；日志报告多个独立周额度窗口，未合并显示";
+        var weekly = LatestWeekly(rows.OfType<QuotaEvent>(), now, out var weeklyIssue);
+        if (weeklyIssue == DailyIssueCodes.MultipleWeekly) status += "；日志报告多个独立周额度窗口，未合并显示";
         // Informational diagnostics share the transport but do not alter the
         // established partial reasons or compatibility Status string above.
         var invariant = System.Globalization.CultureInfo.InvariantCulture;
@@ -349,7 +349,7 @@ public static class DailyAggregator
             diagnostics.Add(code, DailyIssue.With(code, ("included", timedTurns.ToString(invariant)),
                 ("excluded", unavailableTiming.ToString(invariant))));
         }
-        if (multipleWeekly) diagnostics.Add(DailyIssueCodes.MultipleWeekly, new(DailyIssueCodes.MultipleWeekly));
+        if (weeklyIssue is not null) diagnostics.Add(weeklyIssue, new(weeklyIssue));
         if (exclusionProof is not null)
         {
             // These dependencies can be dormant: a request's first occurrence,
@@ -737,9 +737,11 @@ public static class DailyAggregator
         return new DateTimeOffset(local, offset);
     }
 
-    private static WeeklyAllowance? LatestWeekly(IEnumerable<QuotaEvent> values, DateTimeOffset now, out bool multipleWindows)
+    private static WeeklyAllowance? LatestWeekly(IEnumerable<QuotaEvent> values, DateTimeOffset now, out string? issue)
     {
-        multipleWindows = false;
+        issue = null;
+        var reportedBuckets = 0;
+        var expired = false;
         var candidates = new List<WeeklyAllowance>();
         foreach (var bucket in values.Where(x => x.Timestamp != DateTimeOffset.MinValue && x.Timestamp <= now)
             .GroupBy(x => x.LimitKey, StringComparer.Ordinal))
@@ -749,18 +751,24 @@ public static class DailyAggregator
             // allowance sample; SessionKey does not identify an account quota bucket.
             var latest = bucket.Where(x => x.Timestamp == timestamp)
                 .Select(x => (x.Primary, x.Secondary)).Distinct().ToArray();
+            if (latest.Any(x => x.Primary?.WindowMinutes == 10080 || x.Secondary?.WindowMinutes == 10080))
+                reportedBuckets++;
             if (latest.Length != 1) continue;
             var sample = latest[0];
             var windows = new[] { sample.Primary, sample.Secondary }.Where(x => x?.WindowMinutes == 10080).Distinct().ToArray();
             if (windows.Length != 1 || windows[0] is not { } window || !double.IsFinite(window.UsedPercent)
                 || window.UsedPercent < 0 || window.UsedPercent > 100) continue;
-            if (window.ResetsAt is { } resets ? resets <= now : now - timestamp > RecentObservation) continue;
+            if (window.ResetsAt is { } resets ? resets <= now : now - timestamp > RecentObservation)
+            {
+                expired = true;
+                continue;
+            }
             candidates.Add(new(window.UsedPercent, window.ResetsAt, timestamp));
         }
-        if (candidates.Count == 0) return null;
-        if (candidates.Count > 1) { multipleWindows = true; return null; }
-        var mostRecent = candidates.Max(x => x.ObservedAt);
-        var selected = candidates.Where(x => x.ObservedAt == mostRecent).Distinct().ToArray();
-        return selected.Length == 1 ? selected[0] : null;
+        if (candidates.Count == 1) return candidates[0];
+        // Never label a conflict, unrelated account or invalid sample as an expired balance.
+        if (candidates.Count > 1) issue = DailyIssueCodes.MultipleWeekly;
+        else if (expired && reportedBuckets == 1) issue = DailyIssueCodes.WeeklyExpired;
+        return null;
     }
 }

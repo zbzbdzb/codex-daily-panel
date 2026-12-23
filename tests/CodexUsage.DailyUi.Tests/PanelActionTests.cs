@@ -156,5 +156,45 @@ internal static partial class Program
                 inset.A > 240 && inset.B > inset.R && tile.GetPixel(0, 0).A < 40,
                 "Expected white bars on the same rounded blue tile used by the panel");
         });
+        foreach (var lang in new[] { LanguagePreference.EnUS, LanguagePreference.ZhCN })
+        {
+            Test($"successful log reread distinguishes missing and expired weekly snapshots ({lang})", window =>
+            {
+                window.Configure(new PanelSettings(1, ThemePreference.Light, lang));
+                var expired = lang == LanguagePreference.EnUS ? "Snapshot expired" : "快照已过期";
+                var missing = lang == LanguagePreference.EnUS ? "No valid weekly snapshot" : "暂无有效周额度快照";
+                foreach (var hasReset in new[] { true, false })
+                {
+                    var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "daily-weekly-" + Guid.NewGuid().ToString("N"));
+                    var sessions = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "sessions"));
+                    using var monitor = new SessionLogMonitor(root, Zone);
+                    void Refresh(DateTimeOffset at)
+                    {
+                        var snapshot = Task.Run(() => monitor.RefreshAsync(at)).GetAwaiter().GetResult();
+                        window.SetState(new() { Snapshot = snapshot }, at, Zone);
+                    }
+                    var status = ById<TextBlock>(window, "WeeklyReading");
+                    Refresh(Now);
+                    Require(status.Text == missing && !window.CopyText.Contains(expired), "Missing data was treated as expired");
+                    var reset = hasReset ? (long?)Now.AddMinutes(1).ToUnixTimeSeconds() : null;
+                    var row = new
+                    {
+                        type = "event_msg", timestamp = Now,
+                        payload = new
+                        {
+                            type = "token_count",
+                            rate_limits = new { limit_id = "codex", secondary = new { used_percent = 40, window_minutes = 10080, resets_at = reset } }
+                        }
+                    };
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(sessions.FullName, "weekly.jsonl"),
+                        System.Text.Json.JsonSerializer.Serialize(row) + "\n");
+                    Refresh(hasReset ? Now.AddSeconds(30) : Now.AddMinutes(15));
+                    Require(status.Text.Contains("60%"), "No initial weekly balance to expire");
+                    Refresh(hasReset ? Now.AddMinutes(1) : Now.AddMinutes(15).AddSeconds(1));
+                    Require(status.Text == expired && window.CopyText.Contains(expired) && !window.CopyText.Contains("60%") &&
+                        !ById<ProgressBar>(window, "WeeklyRemaining").IsVisible, "Lost the expiry reason after reading the file again");
+                }
+            });
+        }
     }
 }

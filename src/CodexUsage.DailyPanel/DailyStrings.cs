@@ -35,6 +35,7 @@ public sealed class DailyStrings
         ["Weekly"]=("Weekly log snapshot", "周额度日志快照"), ["Remaining"]=("{0}% remaining", "剩余 {0}%"),
         ["Observed"]=("Observed: {0}", "记录时间：{0}"), ["Reset"]=("Resets: {0}", "重置时间：{0}"),
         ["NoWeekly"]=("No valid weekly snapshot", "暂无有效周额度快照"),
+        ["ExpiredWeekly"]=("Snapshot expired", "快照已过期"),
         ["SpeedLabel"]=("Est. avg. speed", "平均速度 · 估算"),
         ["PauseShort"]=("Pause", "暂停"), ["ResumeShort"]=("Resume", "恢复"),
         ["NoLogsHint"]=("Finish a turn in Codex or check the log folder, then refresh.", "在 Codex 完成一轮对话，或检查日志目录后刷新。"),
