@@ -162,6 +162,25 @@ Test("legacy demo render snapshot and explicit directories parse", () =>
     Check(options!.Demo && options.SnapshotPath == Path.Combine(root, "demo.json") && options.Home == root, "Legacy values changed.");
     Check(DailyOptions.TryParse(["--render", Path.Combine(root, "demo.png")], out options, out _) && options!.Demo, "Render no longer implies demo.");
 });
+Test("show opens an interactive panel using the selected home and preferences", () =>
+{
+    var prefs = Path.Combine(root, "launch-settings");
+    Check(DailyOptions.TryParse(["--show", "--codex-home", root, "--settings-dir", prefs], out var panel, out _),
+        "A user cannot open the panel directly at startup.");
+    Check(panel is { ShowOnStartup: true, Demo: false, RenderPath: null, SnapshotPath: null } && panel.Home == root && panel.SettingsDirectory == prefs,
+        "Show changed the launch mode or selected directories.");
+    Check(DailyOptions.TryParse(["--demo", "--show"], out var demo, out _) && demo is { Demo: true, ShowOnStartup: true },
+        "Demo cannot be opened directly.");
+    Check(DailyOptions.TryParse([], out var tray, out _) && !tray!.ShowOnStartup, "Ordinary launch must start in the tray.");
+    Check(DailyOptions.HelpText.Contains("--show", StringComparison.Ordinal), "Direct launch is missing from help.");
+});
+Test("show rejects non-interactive exports and keeps help informational", () =>
+{
+    Check(!DailyOptions.TryParse(["--show", "--snapshot", "usage.json"], out _, out _), "Show allowed a snapshot.");
+    Check(!DailyOptions.TryParse(["--render", "usage.png", "--show"], out _, out _), "Show allowed a render.");
+    Check(DailyOptions.TryParse(["--show", "--help", "--codex-home", "a\0b"], out var help, out _) && help!.ShowHelp,
+        "Help with show should skip data path resolution.");
+});
 Test("invalid CLI is bounded and never throws", () =>
 {
     foreach (var input in new[] { new[] { "--bad" }, new[] { "--snapshot" }, new[] { "--snapshot", "--demo" }, new[] { "--codex-home", "a\0b" }, new[] { "--codex-home", " " }, new[] { "--codex-home", new string('x', 40000) } })

@@ -92,6 +92,7 @@ internal static class Program
             };
             controller.Start();
             instance?.StartListening(controller.RequestShow);
+            if (options.ShowOnStartup) controller.RequestShow();
             return application.Run();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

@@ -4,7 +4,10 @@ using System.Linq;
 namespace CodexUsage.DailyPanel;
 public sealed record DailyOptions(bool Demo, string? RenderPath, string? SnapshotPath, string Home, string? SettingsDirectory, bool ShowHelp, bool ShowVersion)
 {
-    public const string HelpText = "CodexDaily [--codex-home <directory>] [--settings-dir <directory>]\n"
+    public bool ShowOnStartup { get; init; }
+
+    public const string HelpText = "CodexDaily [--show] [--codex-home <directory>] [--settings-dir <directory>]\n"
+        + "  --show                 Open the panel now (default: start in the tray)\n"
         + "  --demo                 Show synthetic demo data\n"
         + "  --render <file.png>    Render demo data and exit\n"
         + "  --snapshot <file.json> Export a local snapshot (or --demo data)\n"
@@ -20,6 +23,7 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         error = null;
         if (args.Length > 64) { error = "Too many arguments."; return false; }
         var demo = false;
+        var show = false;
         var help = false;
         var version = false;
         string? render = null, snapshot = null, home = null, settings = null;
@@ -28,6 +32,7 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
             switch (args[i])
             {
                 case "--demo": demo = true; break;
+                case "--show": show = true; break;
                 case "--help": help = true; break;
                 case "--version": version = true; break;
                 case "--render": case "--snapshot": case "--codex-home": case "--settings-dir":
@@ -43,6 +48,7 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         }
         // Information-only invocations do not resolve paths or consult the environment.
         if (help || version) { options = new(false, null, null, "", null, help, version); return true; }
+        if (show && (render is not null || snapshot is not null)) { error = "--show requires an interactive launch."; return false; }
         if (render is not null && snapshot is not null) { error = "--render and --snapshot cannot be combined."; return false; }
         if (home is null)
         {
@@ -58,7 +64,7 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { error = "Invalid path. Supply a normal file or directory path, without device names or streams."; return false; }
-        options = new(demo, render, snapshot, home, settings, false, false);
+        options = new(demo, render, snapshot, home, settings, false, false) { ShowOnStartup = show };
         return true;
     }
 
