@@ -290,6 +290,8 @@ public sealed partial class DailyWindow : Window
 
     private void RenderUsageChange(DailyPresentationProjection view)
     {
+        var focused = FocusManager.GetFocusedElement(this) as Button;
+        var hadKeyboardFocus = focused?.IsKeyboardFocusWithin == true;
         if (_mark?.Day != view.CurrentDay) _mark = null;
         var reading = UsageMark.From(view, _zoneInfo);
         _change = _mark?.Compare(reading, _zoneInfo, _strings);
@@ -306,6 +308,15 @@ public sealed partial class DailyWindow : Window
         _changeOutput.Text = _change?.Output ?? "";
         _changeNote.Text = _change?.Note ?? "";
         _changeNote.Visibility = _changeNote.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+        // The mark and reset actions replace one another. Only relocate focus if
+        // this update actually removed the user's current action from navigation.
+        if (_state.IsExiting || focused is null || (focused.Visibility == Visibility.Visible && focused.IsEnabled)) return;
+        if (focused != _markButton && focused != _resetMarkButton && focused != _clearMarkButton) return;
+        var replacement = _mark is null ? _markButton : _resetMarkButton;
+        if (!replacement.IsEnabled) replacement = _mark is null ? _refreshButton : _clearMarkButton;
+        FocusManager.SetFocusedElement(this, replacement);
+        if (hadKeyboardFocus && IsActive && !replacement.IsKeyboardFocusWithin) replacement.Focus();
     }
 
     private string FormatCopy(DailyPresentationProjection view)

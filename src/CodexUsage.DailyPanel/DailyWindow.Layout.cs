@@ -10,14 +10,13 @@ public sealed partial class DailyWindow
 {
     private Border BuildLayout()
     {
-        var layout = new DockPanel();
-        var header = BuildHeader();
-        DockPanel.SetDock(header, Dock.Top);
-        layout.Children.Add(header);
-
-        var footer = BuildFooter();
-        DockPanel.SetDock(footer, Dock.Bottom);
-        layout.Children.Add(footer);
+        // Keep the visual tree in reading order so keyboard traversal also visits
+        // the scrollable content before the fixed footer.
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        layout.Children.Add(BuildHeader());
 
         var body = new StackPanel();
         SetId(_hint, "UsageHint");
@@ -50,7 +49,11 @@ public sealed partial class DailyWindow
             Focusable = false
         };
         SetId(scroll, "StatisticsScroll");
+        Grid.SetRow(scroll, 1);
         layout.Children.Add(scroll);
+        var footer = BuildFooter();
+        Grid.SetRow(footer, 2);
+        layout.Children.Add(footer);
         var shell = new Border
         {
             Child = layout,
@@ -75,11 +78,12 @@ public sealed partial class DailyWindow
         close.Width = close.MinHeight = 32;
         close.Margin = new Thickness(6, 0, 0, 0);
         close.Click += (_, _) => Close();
-        DockPanel.SetDock(close, Dock.Right);
-        top.Children.Add(close);
         _pauseButton.MinHeight = 32;
-        DockPanel.SetDock(_pauseButton, Dock.Right);
-        top.Children.Add(_pauseButton);
+        var commands = new StackPanel { Orientation = Orientation.Horizontal };
+        commands.Children.Add(_pauseButton);
+        commands.Children.Add(close);
+        DockPanel.SetDock(commands, Dock.Right);
+        top.Children.Add(commands);
         top.Children.Add(PanelIcons.Brand());
         top.Children.Add(LocalLabel("Title", 18, true));
         header.Children.Add(top);

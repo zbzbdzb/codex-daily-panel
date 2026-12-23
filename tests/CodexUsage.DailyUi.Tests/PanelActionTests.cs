@@ -11,6 +11,48 @@ internal static partial class Program
 {
     private static void TestPanelActions()
     {
+        Test("keyboard navigation follows header, reading, settings and footer", window =>
+        {
+            window.SetState(new() { Snapshot = Fixture() }, Now, Zone);
+            ById<Expander>(window, "Preferences").IsExpanded = true;
+            window.UpdateLayout();
+            var expected = new[] { "TogglePause", "HidePanel", "MarkUsage", "StatisticsDetails", "Preferences",
+                "ThemePreference", "LanguagePreference", "CopyStats", "RefreshStats", "OpenLogs", "ExitPanel" };
+            var order = Descendants(window).OfType<Control>().Where(x => x.IsVisible)
+                .Select(AutomationProperties.GetAutomationId).Where(expected.Contains).ToArray();
+            Require(order.SequenceEqual(expected), "Unexpected navigation order: " + string.Join(", ", order));
+        });
+        Test("a disappearing mark action hands focus to its replacement", window =>
+        {
+            window.SetState(new() { Snapshot = Fixture() }, Now, Zone);
+            var mark = ById<Button>(window, "MarkUsage");
+            var reset = ById<Button>(window, "ResetUsageMark");
+            var clear = ById<Button>(window, "ClearUsageMark");
+            FocusManager.SetFocusedElement(window, mark);
+            ClickUsage(window, "MarkUsage");
+            Require(FocusManager.GetFocusedElement(window) == reset, "Mark lost the user's place");
+            FocusManager.SetFocusedElement(window, clear);
+            ClickUsage(window, "ClearUsageMark");
+            Require(FocusManager.GetFocusedElement(window) == mark, "Clear lost the user's place");
+            FocusManager.SetFocusedElement(window, ById<Button>(window, "CopyStats"));
+            ClickUsage(window, "MarkUsage");
+            Require(FocusManager.GetFocusedElement(window) == ById<Button>(window, "CopyStats"),
+                "A programmatic update moved unrelated focus");
+        }, new DailyWindow(() => Now, _ => { }));
+        Test("unavailable readings keep keyboard focus on an enabled action", window =>
+        {
+            window.SetState(new() { Snapshot = Fixture() }, Now, Zone);
+            ClickUsage(window, "MarkUsage");
+            FocusManager.SetFocusedElement(window, ById<Button>(window, "ResetUsageMark"));
+            window.SetState(new() { Snapshot = Fixture(), RefreshFailed = true }, Now, Zone);
+            var clear = ById<Button>(window, "ClearUsageMark");
+            Require(FocusManager.GetFocusedElement(window) == clear && clear.IsEnabled,
+                "An unavailable reading left focus on disabled Reset");
+            ClickUsage(window, "ClearUsageMark");
+            var refresh = ById<Button>(window, "RefreshStats");
+            Require(FocusManager.GetFocusedElement(window) == refresh && refresh.IsEnabled,
+                "Clearing without a valid reading should lead to the refresh action");
+        }, new DailyWindow(() => Now, _ => { }));
         Test("panel and tray share pause, language changes and resume", window =>
         {
             var reads = 0;
