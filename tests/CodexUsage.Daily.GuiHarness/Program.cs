@@ -199,11 +199,16 @@ internal static class Program
         outside.Close();
         var pause = menu.Items.OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == "Pause automatic refresh");
         var scheduler = (RefreshCoordinator)type.GetField("_scheduler", Flags)!.GetValue(Controller)!;
+        var panelPause = ById<Button>("TogglePause");
         pause.PerformClick();
-        Check("pause_sets_state", pause.Checked && (bool)type.GetField("_paused", Flags)!.GetValue(Controller)! && scheduler.IsPaused
+        Check("pause_sets_state", pause.Checked && scheduler.IsPaused && pause.Text == "Resume automatic refresh"
+            && AutomationProperties.GetName(panelPause) == pause.Text
             && Window.CopyText.Contains("Paused", StringComparison.Ordinal));
         pause.PerformClick();
-        Check("resume_clears_state", !pause.Checked && !(bool)type.GetField("_paused", Flags)!.GetValue(Controller)! && !scheduler.IsPaused);
+        await Idle();
+        Check("resume_clears_state", !pause.Checked && !scheduler.IsPaused && pause.Text == "Pause automatic refresh"
+            && AutomationProperties.GetName(panelPause) == pause.Text
+            && !Window.CopyText.Contains("Paused", StringComparison.Ordinal));
         ((Forms.ToolStripMenuItem)menu.Items[2]).PerformClick();
         await Idle();
         Check("manual_refresh_completed", ((Task)type.GetField("_refresh", Flags)!.GetValue(Controller)!).IsCompletedSuccessfully);
