@@ -24,7 +24,7 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 
 通常每 10 秒读取一次，读取积压时每秒继续。面板隐藏时仍会刷新。暂停后已经开始的读取可以完成，恢复会请求一次新读取。忙时连续手动刷新会合并为至多一次后续读取。托盘提示会列出总 token、估算速度和状态。
 
-普通模式以当前用户和规范化的日志根目录区分实例。再次打开同一路径时，程序请求现有窗口显示在当前屏幕，新进程随后退出。只改 `--settings-dir` 不会另开实例。不同日志根可以各自运行。路径规范化无法识别所有符号链接、联接和短路径别名。演示、渲染、快照模式独立运行。
+普通模式以当前用户和规范化的日志根目录区分实例。再次打开同一路径时，程序请求现有窗口显示在鼠标指针所在的屏幕上，新进程随后退出。只改 `--settings-dir` 不会另开实例。不同日志根可以各自运行。路径规范化无法识别所有符号链接、联接和短路径别名。演示、渲染、快照模式独立运行。
 
 ## 看一段工作期间的用量变化
 
@@ -177,7 +177,7 @@ snapshot 返回 0 不要求 `IsPartial=false`，也不证明真实账号完整�
 
 ## English quick start
 
-Extract the complete Windows x64 ZIP into a new folder. Run `CodexDaily.exe` and click the blue bar-chart icon in the notification area. You can also launch `CodexDaily.exe --show` to open the panel immediately. A second launch with the same user and log directory activates the existing instance. Self-contained builds include the runtime. Framework-dependent builds require .NET 10 Windows Desktop Runtime.
+Extract the complete Windows x64 ZIP into a new folder. Run `CodexDaily.exe` and click the blue bar-chart icon in the notification area. You can also launch `CodexDaily.exe --show` to open the panel immediately. A second launch with the same user and log directory asks the existing instance to show its panel on the screen under the pointer. Self-contained builds include the runtime. Framework-dependent builds require .NET 10 Windows Desktop Runtime.
 
 - **Mark usage** saves today's current reading in memory. For example, a total of 420 followed by 560 shows **+140**. The comparison includes other local root sessions, delayed entries and corrections. A decrease keeps its sign. The timestamps are reading times. **Reset mark** starts again, and **Clear** removes the comparison. Leaving the panel hidden keeps the mark until the local date changes or the app exits.
 - **Pause** and **Resume** control automatic refresh from either the panel or the tray. An in-flight read can finish. Press **F5** to request one read even while paused. **Ctrl+C** copies exact counts, dates, scope, timing notes, quality and any active comparison. Shortcuts apply while the panel has focus and the pickers are closed.
