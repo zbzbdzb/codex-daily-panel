@@ -1,0 +1,149 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using CodexUsage.DailyPanel;
+
+internal static partial class Program
+{
+    private static void TestPanelActions()
+    {
+        Test("panel and tray share pause, language changes and resume", window =>
+        {
+            var reads = 0;
+            using var controller = CreateRefreshTestController(window,
+                _ => { reads++; return Task.FromResult(Fixture()); },
+                state => window.SetState(state, Now, Zone));
+            var button = ById<Button>(window, "TogglePause");
+            var scheduler = ControllerField<RefreshCoordinator>(controller, "_scheduler");
+            Require(AutomationProperties.GetName(button) == "Pause automatic refresh", "Pause is not discoverable");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(scheduler.IsPaused && reads == 0 && !scheduler.Request(RefreshReason.Automatic),
+                "Pausing must suppress scheduled work");
+            Require(AutomationProperties.GetName(button) == "Resume automatic refresh" &&
+                RefreshMenuItem(controller, "Resume automatic refresh").Checked, "Tray and panel disagree");
+            ById<Expander>(window, "Preferences").IsExpanded = true;
+            window.UpdateLayout();
+            ById<ComboBox>(window, "LanguagePreference").SelectedIndex = (int)LanguagePreference.ZhCN;
+            Require(AutomationProperties.GetName(button) == "恢复自动刷新", "Language switch lost the pause action");
+            RefreshMenuItem(controller, "恢复自动刷新").PerformClick();
+            WaitForRefresh(controller);
+            Require(reads == 1 && !scheduler.IsPaused && !RefreshMenuItem(controller, "暂停自动刷新").Checked &&
+                AutomationProperties.GetName(button) == "暂停自动刷新", "Tray resume did not update the panel and read once");
+            RefreshMenuItem(controller, "暂停自动刷新").PerformClick();
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForRefresh(controller);
+            Require(reads == 2 && !scheduler.IsPaused, "Panel resume did not schedule exactly one read");
+        });
+        Test("F5 is a manual refresh while paused and shortcuts stop on exit", window =>
+        {
+            var requests = 0;
+            window.RefreshRequested += () => requests++;
+            window.SetState(new() { Snapshot = Fixture(), IsPaused = true }, Now, Zone);
+            var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, Environment.TickCount, Key.F5)
+            { RoutedEvent = Keyboard.KeyDownEvent };
+            window.RaiseEvent(key);
+            Require(key.Handled && requests == 1, "F5 was not routed while paused");
+            Require(AutomationProperties.GetAcceleratorKey(ById<Button>(window, "RefreshStats")) == "F5" &&
+                AutomationProperties.GetAcceleratorKey(ById<Button>(window, "CopyStats")) == "Ctrl+C", "Shortcut names missing");
+            window.SetState(new() { Snapshot = Fixture(), IsExiting = true }, Now, Zone);
+            key.Handled = false;
+            window.RaiseEvent(key);
+            Require(requests == 1 && !ById<Button>(window, "TogglePause").IsEnabled, "Exit still accepts actions");
+        });
+        Test("weekly bar separates exhausted, expired, invalid and missing data", window =>
+        {
+            Configure(window, "Dark", "EnUS");
+            var snapshot = Fixture() with { Weekly = new(27.5, Now.AddMinutes(1), Now) };
+            window.SetState(new() { Snapshot = snapshot }, Now, Zone);
+            var level = ById<ProgressBar>(window, "WeeklyRemaining");
+            Require(level.IsVisible && level.Value == 72.5 && level.Maximum == 100 &&
+                AutomationProperties.GetName(level).Contains("72.5% remaining", StringComparison.Ordinal), "Wrong accessible remaining percentage");
+            window.SetState(new() { Snapshot = snapshot with { Weekly = new(100, Now.AddMinutes(1), Now) } }, Now, Zone);
+            Require(level.IsVisible && level.Value == 0 && window.CopyText.Contains("0% remaining"), "Exhausted allowance hidden");
+            window.SetState(new() { Snapshot = snapshot }, Now.AddMinutes(1), Zone);
+            Require(!level.IsVisible && !window.CopyText.Contains("72.5% remaining"), "Expired allowance displayed");
+            foreach (var invalid in new[] { double.NaN, -1, 101 })
+            {
+                window.SetState(new() { Snapshot = snapshot with { Weekly = new(invalid, null, Now) } }, Now, Zone);
+                Require(!level.IsVisible && window.CopyText.Contains("No valid weekly snapshot"), "Invalid percentage displayed");
+            }
+            window.SetState(new() { Snapshot = Fixture() }, Now, Zone);
+            Require(!level.IsVisible, "Missing allowance was interpreted as exhausted");
+        });
+        Test("compact quantities retain precision without duplicate lines and speed has units", window =>
+        {
+            Configure(window, "Light", "EnUS");
+            window.SetState(new() { Snapshot = Fixture() }, Now, Zone);
+            Require(Descendants(window).OfType<TextBlock>().Count(t => t.IsVisible && t.Text == "140") == 1,
+                "Small total is repeated");
+            Require(ById<TextBlock>(window, "AverageTps").Text == "4.44" && Texts(window).Contains("tok/s"),
+                "Missing speed unit");
+            var big = Fixture() with { InputTokens = 12345678, OutputTokens = 7000, AverageTps = null };
+            window.SetState(new() { Snapshot = big }, Now, Zone);
+            Require(ById<TextBlock>(window, "TotalTokens").Text == "12.35M" &&
+                Descendants(window).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == "12,352,678"),
+                "Abbreviating a large total hid its exact value");
+            Require(!Descendants(window).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == "tok/s"),
+                "Unknown speed looks numeric");
+        });
+        Test("empty logs give a next step without inventing usage", window =>
+        {
+            foreach (var language in new[] { "EnUS", "ZhCN" })
+            {
+                Configure(window, "Light", language);
+                var empty = Fixture() with { InputTokens = null, OutputTokens = null, SourceCount = 0 };
+                window.SetState(new() { Snapshot = empty }, Now, Zone);
+                var help = ById<TextBlock>(window, "UsageHint");
+                Require(help.IsVisible && help.Text.Contains(language == "EnUS" ? "log folder" : "日志目录") &&
+                    ById<TextBlock>(window, "TotalTokens").Text == "—", "Missing setup guidance or placeholder");
+                window.SetState(new() { Snapshot = empty with { InputTokens = 0, OutputTokens = 0 } }, Now, Zone);
+                Require(!help.IsVisible, "Known zero reads like a missing source");
+            }
+        });
+        Test("a nonzero weekly balance must not round to exhausted or full", window =>
+        {
+            Configure(window, "Light", "EnUS");
+            foreach (var (used, expected) in new[] { (99.99, "<0.1% remaining"), (0.01, ">99.9% remaining"),
+                (100d, "0% remaining"), (0d, "100% remaining") })
+            {
+                window.SetState(new() { Snapshot = Fixture() with { Weekly = new(used, null, Now) } }, Now, Zone);
+                Require(ById<TextBlock>(window, "WeeklyReading").Text == expected &&
+                    window.CopyText.Contains("Weekly log snapshot: " + expected), "Balance display and copy must say " + expected);
+            }
+        });
+        Test("large signed-64 bit counts fit a narrow card and copy exactly", window =>
+        {
+            Configure(window, "Dark", "EnUS");
+            window.Width = 360;
+            window.Height = 480;
+            window.SetState(new() { Snapshot = Fixture() with { InputTokens = long.MaxValue - 400, OutputTokens = 400 } }, Now, Zone);
+            window.UpdateLayout();
+            foreach (var id in new[] { "TotalTokens", "TotalInput" })
+            {
+                var number = ById<TextBlock>(window, id);
+                Require(number.ActualHeight < 1.8 * number.FontSize, id + " wraps inside the card");
+            }
+            Require(window.CopyText.Contains("Total tokens: 9,223,372,036,854,775,807"), "Maximum total lost precision");
+        });
+        Test("creating a mark reveals the change on a small work area", window =>
+        {
+            window.Width = 360;
+            window.Height = 360;
+            window.SetState(new() { Snapshot = Fixture() }, Now, Zone);
+            window.UpdateLayout();
+            var mark = ById<Button>(window, "MarkUsage");
+            mark.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            window.UpdateLayout();
+            var scroll = ById<ScrollViewer>(window, "StatisticsScroll");
+            var amount = ById<TextBlock>(window, "UsageChangeTotal");
+            var y = amount.TranslatePoint(new Point(), scroll).Y;
+            Require(amount.Text == "0" && y >= 0 && y + amount.ActualHeight <= scroll.ActualHeight,
+                "After marking, the result is outside the viewport");
+        }, new DailyWindow(() => Now, _ => { }));
+    }
+}

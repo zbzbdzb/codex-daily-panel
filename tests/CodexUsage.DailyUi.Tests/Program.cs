@@ -29,6 +29,7 @@ internal static partial class Program
             return result;
         }
         TestUsageMarks();
+        TestPanelActions();
         Test("reading does not hide partial quality", window =>
         {
             Configure(window, "Light", "EnUS");

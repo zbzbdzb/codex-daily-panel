@@ -41,7 +41,6 @@ internal sealed class DailyController : IDisposable
     private bool _disposed;
     private bool _exiting;
     private bool _reportingOperationFailure;
-    private bool _paused;
     private bool _openingPopup;
     private readonly TrayPopupInteraction _popupInteraction = new();
     private TrayPopupAnchor? _lastPopupAnchor;
@@ -77,8 +76,10 @@ internal sealed class DailyController : IDisposable
         _pauseItem = new Forms.ToolStripMenuItem(_strings["Pause"]) { CheckOnClick = true };
         _pauseItem.CheckedChanged += (_, _) =>
         {
-            _paused = _pauseItem.Checked;
-            if (_scheduler.SetPaused(_paused)) StartAdmittedRefresh();
+            if (_exiting) return;
+            var resume = _scheduler.SetPaused(_pauseItem.Checked);
+            _pauseItem.Text = _strings[_scheduler.IsPaused ? "Resume" : "Pause"];
+            if (resume) StartAdmittedRefresh();
             else TryRefreshView();
         };
         _menu.Items.Add(_pauseItem);
@@ -99,6 +100,7 @@ internal sealed class DailyController : IDisposable
             if (!_exiting && !RequestRefresh(RefreshReason.Automatic)) TryRefreshView();
         };
         _window.RefreshRequested += BeginRefresh;
+        _window.PauseToggleRequested += TogglePause;
         _window.FolderRequested += OpenFolder;
         _window.ExitRequested += async () => await ExitAsync();
         _window.Closing += HideOnClose;
@@ -114,6 +116,11 @@ internal sealed class DailyController : IDisposable
         _tray.Text = _strings["Title"] + " · " + _strings["Waiting"];
         RequestRefresh(RefreshReason.Initial);
         _timer.Start();
+    }
+
+    private void TogglePause()
+    {
+        if (!_exiting) _pauseItem.Checked = !_scheduler.IsPaused;
     }
 
     private void BeginRefresh()
@@ -243,7 +250,7 @@ internal sealed class DailyController : IDisposable
         _settings = result.Settings; _strings = new(_settings.Language);
         _state = _state with { Issues = result.Issue is { } issue ? [new DailyIssue(issue.Code)] : [] };
         _window.Configure(_settings);
-        var keys = new[] { "Open", "Copy", "Refresh", "Pause", "Folder" };
+        var keys = new[] { "Open", "Copy", "Refresh", _scheduler.IsPaused ? "Resume" : "Pause", "Folder" };
         for (var i = 0; i < keys.Length; i++) _menu.Items[i].Text = _strings[keys[i]];
         _menu.Items[^1].Text = _strings["Exit"];
         StyleMenu(); TryRefreshView();
@@ -389,6 +396,10 @@ internal sealed class DailyController : IDisposable
         _scheduler.Exit();
         SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
         _window.SettingsChanged -= ChangeSettings;
+        _window.PauseToggleRequested -= TogglePause;
+        _window.RefreshRequested -= BeginRefresh;
+        _window.FolderRequested -= OpenFolder;
+        _window.Closing -= HideOnClose;
         _timer.Stop();
         _lifetime.Cancel();
         _tray.Visible = false;

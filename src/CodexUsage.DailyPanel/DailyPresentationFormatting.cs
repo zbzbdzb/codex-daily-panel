@@ -77,7 +77,7 @@ internal static class DailyPresentationFormatting
         Line("ActiveTurns", Exact(view.DisplayActiveTurns, strings)); Line("Sources", Exact(value.SourceCount, strings));
         if (view.DisplayWeekly is { } weekly && double.IsFinite(weekly.UsedPercent) && weekly.UsedPercent is >= 0 and <= 100)
         {
-            Line("Weekly", strings.Format("Remaining", (100 - weekly.UsedPercent).ToString("0.#", CultureInfo.InvariantCulture)));
+            Line("Weekly", strings.Format("Remaining", DailyFormatting.RemainingPercent(weekly.UsedPercent)));
             text.AppendLine(strings.Format("Observed", Stamp(weekly.ObservedAt, zone)));
             text.AppendLine(strings.Format("Reset", weekly.ResetsAt is { } resets ? Stamp(resets, zone) : strings["Unavailable"]));
         }
