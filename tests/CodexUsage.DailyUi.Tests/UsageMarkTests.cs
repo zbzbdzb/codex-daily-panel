@@ -19,7 +19,7 @@ internal static partial class Program
             var zh = language == LanguagePreference.ZhCN;
             var title = zh ? "自标记以来的变化" : "Change since mark";
             var partial = zh ? "仅显示可核验小计的变化" : "Change in verifiable subtotals only";
-            var scope = zh ? "本机所有根会话" : "All local root sessions";
+            var scope = zh ? "所选日志目录中符合条件的根会话" : "eligible root sessions in the selected log folder";
             var clock = Now;
             var copies = new List<string>();
             DailyWindow NewWindow()
@@ -50,7 +50,14 @@ internal static partial class Program
                 Require(mark.IsVisible && mark.IsEnabled && AutomationProperties.GetName(mark) ==
                     (zh ? "记下当前值" : "Mark usage"), "Missing localized mark action");
                 Require(!window.CopyText.Contains(title), "Ordinary copy contains a comparison");
+                Require(window.CopyText.Contains(zh ? "所选日志目录" : "selected log folder"),
+                    "Ordinary copy needs the selected log scope without an absolute path");
                 ClickUsage(window, "MarkUsage");
+                var visibleScope = ById<TextBlock>(window, "UsageScope");
+                Require(visibleScope.IsVisible && visibleScope.Text.Contains(scope) &&
+                    visibleScope.Text.Contains(zh ? "其他窗口" : "Other windows") &&
+                    visibleScope.Text.Contains(zh ? "延迟" : "late"),
+                    "The delta must explain source eligibility and cross-window effects");
                 Require(ChangeText(window, "Total") == "0", "An unchanged reading must show zero");
                 clock = Now.AddMinutes(2);
                 Show(window, second);
@@ -62,7 +69,7 @@ internal static partial class Program
                     "The range should use reading times");
                 ClickUsage(window, "CopyStats");
                 var copy = copies.Single();
-                Require(copy == window.CopyText && copy.Contains(title + ": +140") && copy.Contains(scope),
+                Require(copy == window.CopyText && copy.Contains(title + ": +140") && copy.Contains(visibleScope.Text),
                     "Copied comparison, scope or total missing");
                 foreach (var id in new[] { "Range", "Input", "Output" })
                     Require(copy.Contains(ChangeText(window, id)), "Copy disagrees on " + id);

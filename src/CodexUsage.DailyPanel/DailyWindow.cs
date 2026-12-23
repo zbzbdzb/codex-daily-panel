@@ -283,7 +283,9 @@ public sealed partial class DailyWindow : Window
         _changePanel.Children.Add(parts);
         _changeNote.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Warning");
         _changePanel.Children.Add(_changeNote);
-        _changePanel.Children.Add(LocalLabel("UsageScope", 12));
+        var scope = LocalLabel("UsageScope", 12);
+        SetId(scope, "UsageScope");
+        _changePanel.Children.Add(scope);
     }
 
     private void RenderUsageChange(DailyPresentationProjection view)
