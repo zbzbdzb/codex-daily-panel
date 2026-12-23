@@ -75,7 +75,11 @@ internal static class Program
         Check("total_tokens_visible_and_exact", Texts().Contains("121.63M") && Window.CopyText.Contains("121,628,804"));
         Check("two_decimal_tps", Texts().Contains("35.02"));
         Check("processing_includes_seconds", Texts().Contains("5h 04m 12s"));
-        Check("copy_scope_and_precision", Window.CopyText.Contains("120,989,545") && Window.CopyText.Contains("subagents and cloud tasks excluded") && Window.CopyText.Contains("tool wait"));
+        Check("copy_scope_and_precision",
+            Window.CopyText.Contains("120,989,545") &&
+            Window.CopyText.Contains("Root sessions in the selected log folder.") &&
+            Window.CopyText.Contains("Excludes subagents and cloud tasks.") &&
+            Window.CopyText.Contains("tool wait"));
         Check("weekly_73_percent", Texts().Contains("73% remaining"));
         Check("normal_footer_visible", FooterFits());
         Check("icon_actions_have_accessible_names", new[] { "HidePanel", "CopyStats", "RefreshStats", "OpenLogs", "ExitPanel" }
