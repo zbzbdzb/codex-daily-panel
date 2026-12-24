@@ -49,8 +49,14 @@ internal sealed class OversizedEnvelopeValidator
     public bool IsKnownNonStatistics()
     {
         if (_token == Token.Number) FinishNumber();
-        return _valid && _safe && _token == Token.None && _rootStarted && _rootObject && _depth == 0
-            && _rootType is "response_item" or "turn_context" or "compacted";
+        if (!_valid || !_safe || _token != Token.None || !_rootStarted || !_rootObject || _depth != 0) return false;
+        if (_rootType is "response_item" or "turn_context" or "compacted") return true;
+        // event_msg also carries token counts, usage records and lifecycle
+        // events. Only a fully validated, unambiguous notification can be
+        // ignored. Never infer its type from the (potentially huge) item.
+        return _rootType == "event_msg" && _payloadObject && _payloadUnique
+            && SupportedVersion(_rootMetadata) && SupportedVersion(_payloadMetadata)
+            && _payloadMetadata.TryGetValue("type", out var kind) && kind == "item_completed";
     }
 
     /// <summary>Returns a tiny metadata-only envelope after the entire original line has validated.

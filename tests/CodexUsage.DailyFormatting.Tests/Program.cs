@@ -51,6 +51,19 @@ foreach (var (input, output, expected, name) in new (long?, long?, long?, string
 
 Test("compact total rounds daily fixture to 121.63M", () =>
     Equal("121.63M", DailyFormatting.Tokens(Total(120_989_545, 639_259))));
+Test("copy distinguishes unique requests from files in both languages", () => {
+    var snapshot = Snapshot(120_989_545, 639_259) with { RequestCount = 2_135, SourceCount = 41 };
+    HasLine(Copy(snapshot, LanguagePreference.ZhCN), "去重请求数: 2,135");
+    HasLine(Copy(snapshot, LanguagePreference.EnUS), "Unique requests: 2,135");
+    HasLine(Copy(snapshot, LanguagePreference.EnUS), "Sources: 41");
+    var checkedTurns = snapshot with { UsageTurnCount = 7, ReconciledUsageTurnCount = 0 };
+    HasLine(Copy(checkedTurns, LanguagePreference.ZhCN), "回合对账相符: 0/7");
+    if (Copy(snapshot, LanguagePreference.EnUS).Contains("Turn totals matched:") ||
+        Copy(checkedTurns with { ReconciledUsageTurnCount = 8 }, LanguagePreference.EnUS).Contains("Turn totals matched:"))
+        throw new Exception("Unknown or invalid matches must not be presented as verified");
+    if (Copy(snapshot with { RequestCount = null }, LanguagePreference.EnUS).Contains("Unique requests:"))
+        throw new Exception("Old snapshots must not invent a count");
+});
 const string legacyReason = "旧格式统计无法还原今日请求（synthetic coverage fixture）";
 var legacyPartial = Snapshot(100, 40) with
 {

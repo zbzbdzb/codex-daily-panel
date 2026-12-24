@@ -4,7 +4,30 @@ namespace CodexUsage.Daily;
 
 public static class DailyAggregator
 {
-    private static readonly TimeSpan RecentObservation = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan RecentObservation = TimeSpan.FromMinutes(15);
+
+    // With unchanged rows, only newly observable events, activity expiration
+    // and quota boundaries can change the selection within a local day.
+    internal static DateTimeOffset NextChange(IEnumerable<StatsEvent> events, DateTimeOffset now)
+    {
+        long next = DateTimeOffset.MaxValue.UtcTicks;
+        void Consider(long ticks)
+        {
+            if (ticks > now.UtcTicks && ticks < next) next = ticks;
+        }
+        foreach (var row in events)
+        {
+            Consider(row.Timestamp.UtcTicks);
+            // RecentObservation is inclusive. Compare UTC ticks to avoid
+            // constructing an out-of-range date near DateTimeOffset.MaxValue.
+            if (row is StartEvent or QuotaEvent)
+                Consider(row.Timestamp.UtcTicks + RecentObservation.Ticks + 1);
+            if (row is not QuotaEvent quota) continue;
+            if (quota.Primary?.ResetsAt is { } primary) Consider(primary.UtcTicks);
+            if (quota.Secondary?.ResetsAt is { } secondary) Consider(secondary.UtcTicks);
+        }
+        return new(next, TimeSpan.Zero);
+    }
 
     public static DailySnapshot Summarize(IEnumerable<StatsEvent> events, DateOnly day, TimeZoneInfo zone,
         DateTimeOffset now, bool partial = false, ISet<StatsEvent>? coverageProof = null,
@@ -71,7 +94,7 @@ public static class DailyAggregator
             && !string.IsNullOrWhiteSpace(x.SessionKey) && !string.IsNullOrWhiteSpace(x.TurnKey)
             && !string.IsNullOrWhiteSpace(x.RootTurnKey)).GroupBy(x => x.RequestKey!, StringComparer.Ordinal))
         {
-            var versions = group.Distinct().OrderBy(x => x.Timestamp).ThenBy(x => x.Ordinal).ToArray();
+            var versions = OrderedRevisions(group);
             var conflict = RequestConflict(versions) || versions.Any(x => requestConflicts?.Contains((x.SessionKey, x.RequestKey!)) == true);
             var invalid = versions.Any(x => x.Usage is null || !x.Usage.IsValid);
             var missingTime = versions.Any(x => x.Timestamp == DateTimeOffset.MinValue);
@@ -91,9 +114,10 @@ public static class DailyAggregator
             // Keep latest counters separately, with their original revision ordering.
             var evidence = versions[0];
             var coverageEvidence = versions[0];
-            var coverageHistory = new List<UsageEvent> { versions[0] };
-            foreach (var version in versions.Skip(1))
+            List<UsageEvent>? coverageHistory = null;
+            for (var index = 1; index < versions.Length; index++)
             {
+                var version = versions[index];
                 // Exact replays must not promote an intermediate cumulative snapshot
                 // above a later request's final snapshot. A real counter/snapshot
                 // correction advances evidence order; a thread-only change does not.
@@ -104,7 +128,7 @@ public static class DailyAggregator
                 if (!SamePayload(version, coverageEvidence))
                 {
                     coverageEvidence = version;
-                    coverageHistory.Add(version);
+                    (coverageHistory ??= [versions[0]]).Add(version);
                 }
             }
             var occurredAt = versions[0].Timestamp;
@@ -112,7 +136,8 @@ public static class DailyAggregator
             // sample. Current counters still come exclusively from selected.
             if (requestOrigins is not null && requestOrigins.TryGetValue((selected.SessionKey, selected.RequestKey!), out var origin) && origin < occurredAt)
                 occurredAt = origin;
-            accepted.Add(new(selected, occurredAt, evidence, coverageEvidence, versions[0].Ordinal, [.. coverageHistory]));
+            var history = versions.Length == 1 ? versions : coverageHistory?.ToArray() ?? [versions[0]];
+            accepted.Add(new(selected, occurredAt, evidence, coverageEvidence, versions[0].Ordinal, history));
         }
 
         var dayRequests = accepted.Where(x => InDay(x.OccurredAt)).ToArray();
@@ -217,6 +242,8 @@ public static class DailyAggregator
         decimal matchedOutput = 0;
         var timedTurns = 0;
         var unavailableTiming = 0;
+        var usageTurns = 0;
+        var reconciledUsageTurns = 0;
         var active = 0;
         var coverageTurns = coverageProof is null ? null : new HashSet<(string Session, string Turn)>();
         foreach (var turn in turns.Values)
@@ -224,8 +251,21 @@ public static class DailyAggregator
             var starts = turn.Starts.Distinct().Order().ToArray();
             var completions = turn.Completions.Distinct().ToArray();
             var aborts = turn.Aborts.Distinct().Order().ToArray();
-            var relevantTurn = starts.Any(InDay) || completions.Any(x => InDay(x.Timestamp))
-                || aborts.Any(InDay) || turn.Requests.Any(x => InDay(x.OccurredAt));
+            var hasDailyUsage = turn.Requests.Any(x => InDay(x.OccurredAt));
+            var completesToday = completions.Any(x => InDay(x.Timestamp));
+            var relevantTurn = hasDailyUsage || starts.Any(InDay) || completesToday || aborts.Any(InDay);
+            // Use all of a turn's requests, including a pre-midnight prefix.
+            // This cross-check cannot contribute tokens or replace a missing row.
+            var balance = hasDailyUsage || completesToday
+                ? Reconcile(turn.Requests, rejectedTurns.Contains((turn.Session, turn.Key)))
+                : TurnBalance.Unknown;
+            if (hasDailyUsage)
+            {
+                usageTurns++;
+                if (balance == TurnBalance.Matched) reconciledUsageTurns++;
+                if (balance == TurnBalance.Shortfall)
+                    Issue(DailyIssueCodes.TurnTokenMismatch, "请求明细小于回合累计值，可能缺少请求");
+            }
             if (relevantTurn) coverageTurns?.Add((turn.Session, turn.Key));
             var retiredClosures = knownClosures.GetValueOrDefault((turn.Session, turn.Key)) ?? [];
             var completionCount = completions.Select(x => DailyClosureFact.From(x).Fingerprint)
@@ -290,7 +330,7 @@ public static class DailyAggregator
                 && Math.Abs((completed.Timestamp - startEvidence[0]).TotalMilliseconds - declared)
                     > Math.Max(1000d, declared * .05d);
             if (durationMismatch) Issue(DailyIssueCodes.DurationMismatch, "回合声明耗时与起止时间不一致");
-            var reconciliation = Reconcile(turn.Requests, rejectedTurns.Contains((turn.Session, turn.Key)));
+            var reconciliation = balance == TurnBalance.Matched;
             if (!reconciliation && relevantTurn) Issue(DailyIssueCodes.CompletionReconciliation, "完成回合快照缺失或对账不一致");
             var sameDay = endInOrder && durationStart is { } inferred && InDay(inferred) && beganAt is { } beganSameDay
                 && InDay(beganSameDay) && beganSameDay <= completed.Timestamp
@@ -360,7 +400,7 @@ public static class DailyAggregator
             foreach (var group in rows.OfType<UsageEvent>().Where(x => !x.Legacy && !string.IsNullOrWhiteSpace(x.RequestKey))
                 .GroupBy(x => (x.SessionKey, x.RequestKey)))
             {
-                var versions = group.Distinct().OrderBy(x => x.Timestamp).ThenBy(x => x.Ordinal).ToArray();
+                var versions = OrderedRevisions(group);
                 if (RequestConflict(versions) || versions.Any(x => requestConflicts?.Contains((x.SessionKey, x.RequestKey!)) == true))
                 {
                     // A contradictory identity observed in child scope may later
@@ -441,6 +481,9 @@ public static class DailyAggregator
             chats, turnKeys, active, 0, issues.Count > 0, status, weekly)
         {
             Issues = Array.AsReadOnly(diagnostics.Values.OrderBy(x => x.Code, StringComparer.Ordinal).ToArray()),
+            RequestCount = dayRequests.Length,
+            UsageTurnCount = usageTurns,
+            ReconciledUsageTurnCount = reconciledUsageTurns,
             TimedTurnCount = timedTurns,
             ExcludedTimingTurnCount = unavailableTiming,
             ExcludedWaitSeconds = timedTurns > 0 ? (double)(excludedWaitMs / 1000m) : null
@@ -611,8 +654,15 @@ public static class DailyAggregator
         && a.TurnKey == b.TurnKey && a.RootTurnKey == b.RootTurnKey && a.Usage == b.Usage
         && a.TurnSnapshot == b.TurnSnapshot && a.ThreadSnapshot == b.ThreadSnapshot;
 
+    // Most requests have a single observation. Avoid a sort, a distinct set
+    // and revision conflict groupings for every such identity on each append.
+    private static UsageEvent[] OrderedRevisions(IEnumerable<UsageEvent> group) =>
+        group is IList<UsageEvent> { Count: 1 } single ? [single[0]]
+            : group.Distinct().OrderBy(x => x.Timestamp).ThenBy(x => x.Ordinal).ToArray();
+
     private static bool RequestConflict(UsageEvent[] versions)
     {
+        if (versions.Length == 1) return false;
         if (versions.Select(x => (x.SessionKey, x.TurnKey, x.RootTurnKey)).Distinct().Count() != 1) return true;
         long? greatestEarlierOrdinal = null;
         foreach (var sameTime in versions.GroupBy(x => x.Timestamp).OrderBy(x => x.Key))
@@ -632,19 +682,27 @@ public static class DailyAggregator
         return false;
     }
 
-    private static bool Reconcile(List<AcceptedRequest> requests, bool rejected)
+    private enum TurnBalance { Unknown, Matched, Shortfall }
+
+    private static TurnBalance Reconcile(List<AcceptedRequest> requests, bool rejected)
     {
-        if (rejected || requests.Count == 0 || requests.Any(x => x.Latest.Usage is not { IsComplete: true, IsValid: true })) return false;
+        if (rejected || requests.Count == 0 || requests.Any(x => x.Latest.Usage is not { IsComplete: true, IsValid: true }))
+            return TurnBalance.Unknown;
         var total = Sum(requests);
-        if (!total.IsComplete || !total.IsValid) return false;
+        if (!total.IsComplete || !total.IsValid) return TurnBalance.Unknown;
         var snapshots = requests.Select(x => x.SnapshotEvidence).ToArray();
         var lastTime = snapshots.Max(x => x.Timestamp);
         var sameTime = snapshots.Where(x => x.Timestamp == lastTime).ToArray();
         if (sameTime.Any(x => x.Ordinal is null) && sameTime.Any(x => x.Ordinal.HasValue)
-            && sameTime.Select(x => x.TurnSnapshot).Distinct().Count() > 1) return false;
+            && sameTime.Select(x => x.TurnSnapshot).Distinct().Count() > 1) return TurnBalance.Unknown;
         var lastOrdinal = sameTime.Max(x => x.Ordinal);
         var last = sameTime.Where(x => x.Ordinal == lastOrdinal).Select(x => x.TurnSnapshot).Distinct().ToArray();
-        return last.Length == 1 && last[0] is { IsComplete: true, IsValid: true } snapshot && snapshot == total;
+        if (last.Length != 1 || last[0] is not { IsComplete: true, IsValid: true } snapshot)
+            return TurnBalance.Unknown;
+        if (snapshot == total) return TurnBalance.Matched;
+        // A lower or stale snapshot cannot prove a missing request. It still
+        // fails the match and keeps the turn out of timing estimates.
+        return snapshot.Total > total.Total ? TurnBalance.Shortfall : TurnBalance.Unknown;
     }
 
     private static Dictionary<string, DailyTimingWindow[]> UncertainToolWindows(

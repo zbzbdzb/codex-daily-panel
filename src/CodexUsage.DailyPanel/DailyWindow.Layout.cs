@@ -141,6 +141,9 @@ public sealed partial class DailyWindow
         total.Children.Add(Metric("Total", _total, null, _totalExact));
         SetId(_total, "TotalTokens");
         card.Children.Add(total);
+        SetId(_requestCoverage, "RequestCoverage");
+        _requestCoverage.Margin = new Thickness(0, 3, 0, 0);
+        card.Children.Add(_requestCoverage);
         card.Children.Add(SeparatorLine());
         var amounts = TwoColumns(Metric("Input", _input, PanelIcons.Input, _inputExact),
             Metric("Output", _output, PanelIcons.Output, _outputExact));

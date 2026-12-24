@@ -34,6 +34,34 @@ DailySnapshot Sum(IEnumerable<StatsEvent> events, DateTimeOffset? observed = nul
 DailyToolEvent Tool(DailyToolPhase phase, double secondsBeforeEnd, string? call = "tool", string? turn = "turn", string session = "root") =>
     new(session, turn, call, phase, end.AddSeconds(-secondsBeforeEnd));
 
+Test("An open turn exposes a missing request without filling the gap with cumulative tokens", () => {
+    var meta = new MetadataEvent("root", end.AddHours(-1), false, null);
+    var first = Usage("root", "t", "1", a, end.AddMinutes(-2));
+    var third = Usage("root", "t", "3", a, end, 3, a + b + a);
+    var missed = Sum([meta, first, third]);
+    Need(missed.IsPartial && missed.Issues.Any(i => i.Code == "tokens.turn_mismatch"), "unreported cumulative gap");
+    Equal(200L, missed.InputTokens, "never invent a missing request");
+    var second = Usage("root", "t", "2", b, end.AddMinutes(-1), 2, a + b);
+    var complete = Sum([meta, third, first, second, third]);
+    Need(!complete.IsPartial, "gap survived recovery or duplicate copy");
+    Equal(400L, complete.InputTokens, "observed identities restore the missing usage");
+    var fields = System.Text.Json.JsonSerializer.SerializeToElement(complete);
+    Equal(1, fields.GetProperty("UsageTurnCount").GetInt32(), "one distinct turn");
+    Equal(1, fields.GetProperty("ReconciledUsageTurnCount").GetInt32(), "turn totals match after repair");
+});
+Test("Turn checks include the pre-midnight prefix and never imply coverage for absent evidence", () => {
+    var previous = end.AddHours(-10);
+    var meta = new MetadataEvent("root", previous.AddHours(-1), false, null);
+    var s = Sum([meta, Usage("root", "long", "yesterday", a, previous),
+        Usage("root", "long", "today", b, end, 2, a + b),
+        Usage("root", "other", "unknown", a, end) with { TurnSnapshot = null },
+        new StartEvent("root", "empty", end)]);
+    Equal(300L, s.InputTokens, "only today's requests count");
+    Need(!s.IsPartial, "absent optional snapshots do not prove a gap");
+    var fields = System.Text.Json.JsonSerializer.SerializeToElement(s);
+    Equal(2, fields.GetProperty("UsageTurnCount").GetInt32(), "empty turn excluded");
+    Equal(1, fields.GetProperty("ReconciledUsageTurnCount").GetInt32(), "prior prefix retained, missing evidence not verified");
+});
 Test("No observations remain unknown rather than zero", () => {
     var s = Sum([]); Need(s.InputTokens is null && s.OutputTokens is null && s.AverageTps is null && s.ProcessingSeconds is null && s.ActiveSeconds is null, "empty values must be unknown"); Equal(0, s.ChatCount, "chat count"); Equal(0, s.TimedTurnCount, "empty accepted count"); Equal(0, s.ExcludedTimingTurnCount, "empty excluded count"); Need(s.ExcludedWaitSeconds is null, "unknown waits must not imply observed zero"); Need(!s.IsPartial, "empty source is not a corrupt source");
 });
@@ -115,6 +143,20 @@ Test("Session unavailable evidence after completion invalidates earlier session 
 });
 Test("Complete tool pairs from future timestamps cannot silently disappear", () => {
     StatsEvent[] tools = [Tool(DailyToolPhase.Call, 15) with { Timestamp = now.AddSeconds(1) }, Tool(DailyToolPhase.Result, 10) with { Timestamp = now.AddSeconds(2) }]; var s = Sum(Completed().Concat(tools)); Need(s.AverageTps is null && s.ProcessingSeconds is null && s.IsPartial, "future complete tool pair ignored as zero wait");
+});
+Test("Snapshot reports the requests behind the total, excluding replays, subagents and earlier days", () => {
+    var rows = Completed().ToList();
+    rows.AddRange(Completed());
+    rows.Add(Usage("root", "turn", "request", a, end.AddSeconds(1), 2));
+    rows.Add(Usage("root", "turn", "second", b, end.AddSeconds(-1), 3));
+    rows.Add(Usage("root", "turn", "yesterday", a, end.AddDays(-1)));
+    rows.Add(new MetadataEvent("child", end, true, "root"));
+    rows.Add(Usage("child", "worker", "sub", b, end));
+    var result = Sum(rows);
+    Equal(300L, result.InputTokens, "two contributing root requests");
+    var json = System.Text.Json.JsonSerializer.SerializeToElement(result);
+    Need(json.TryGetProperty("RequestCount", out var count) && count.GetInt32() == 2,
+        "Snapshot must count each contributing request exactly once");
 });
 Test("Identity replay across files never increases token or time totals", () => {
     var ev = Completed(); var s = Sum(ev.Concat(ev).Concat(ev)); Equal(100L, s.InputTokens, "replay input"); Equal(40L, s.OutputTokens, "replay output"); Near(20, s.ProcessingSeconds, "replay processing"); Equal(1, s.TurnCount, "replay turn count");

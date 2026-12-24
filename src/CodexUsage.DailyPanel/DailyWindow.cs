@@ -19,6 +19,7 @@ public sealed partial class DailyWindow : Window
     private readonly TextBlock _quality = Label("", 12), _activity = Label("", 12), _day = Label("", 14), _zone = Label("", 12);
     private readonly TextBlock _total = Label("—", 32, true), _input = Label("—", 22, true), _output = Label("—", 22, true);
     private readonly TextBlock _totalExact = Label("", 12), _inputExact = Label("", 12), _outputExact = Label("", 12);
+    private readonly TextBlock _requestCoverage = Label("", 12);
     private readonly TextBlock _tps = Label("—", 22, true), _processing = Label("—", 22, true);
     private readonly TextBlock _weekly = Label("", 16, true), _weeklyObserved = Label("", 12), _weeklyReset = Label("", 12);
     private readonly TextBlock _cache = Label("", 14), _reasoning = Label("", 14), _uncached = Label("", 14), _active = Label("", 14);
@@ -131,6 +132,8 @@ public sealed partial class DailyWindow : Window
         ((UIElement)_activity.Parent).Visibility = _activity.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RenderActions(view);
         Tokens(_total, _totalExact, DailyFormatting.TotalTokens(value?.InputTokens, value?.OutputTokens));
+        _requestCoverage.Text = DailyPresentationFormatting.RequestCoverage(value, _strings);
+        _requestCoverage.Visibility = _requestCoverage.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RenderUsageChange(view);
         Tokens(_input, _inputExact, value?.InputTokens); Tokens(_output, _outputExact, value?.OutputTokens);
         _tps.Text = DailyFormatting.Tps(value?.AverageTps); _processing.Text = DailyFormatting.Duration(value?.ProcessingSeconds);

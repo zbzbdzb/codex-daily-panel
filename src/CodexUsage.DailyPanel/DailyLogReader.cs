@@ -89,6 +89,7 @@ internal sealed class DailyLogReader : IDisposable
 
     /// <summary>Number of consumed bytes in the current file identity, including an unfinished line.</summary>
     public long Offset { get; private set; }
+    internal long ObservedLength => _observedLength;
     public bool IsStopped { get; private set; }
     internal void RetryAccessDenied() => IsStopped = false;
     internal int RetainedLineBytes => _line.Length;
@@ -260,6 +261,9 @@ internal sealed class DailyLogReader : IDisposable
             // recover to EOF and the same proof can be scheduled afterwards.
             _coverageAttempts.ExceptWith(_pendingCoverageReplays);
             _pendingCoverageReplays.Clear();
+            // A drained log can stay idle all day. Consume has already cleared
+            // the completed line. Only a split row needs its buffer at EOF.
+            if (!_hasMore && _lineLength == 0) _line = [];
             if (_disposed)
             {
                 _line.AsSpan().Clear();

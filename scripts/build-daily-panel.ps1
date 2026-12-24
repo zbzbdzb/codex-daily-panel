@@ -124,8 +124,11 @@ try {
             $record.publishRestoreInputs += [ordered]@{project=$productProject;framework=$framework.Name;file=(Get-BuildFileEvidence $savedAssets $output);frameworkReferences=$frameworkNames;downloadDependencies=$downloads}
         }
     }
+    $props = [xml](Get-Content -LiteralPath (Join-Path $source 'Directory.Build.props') -Raw)
+    $version = [string]$props.Project.PropertyGroup.Version
+    if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric release version in Directory.Build.props.' }
     $record.productVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $payload 'CodexDaily.dll')).ProductVersion
-    if ($record.productVersion -cne "0.2.0+$revision") { throw "Product version does not identify the exported source commit: $($record.productVersion)" }
+    if ($record.productVersion -cne "$version+$revision") { throw "Product version does not identify the exported source commit: $($record.productVersion)" }
     $runtimeConfig = Get-Content -LiteralPath (Join-Path $payload 'CodexDaily.runtimeconfig.json') -Raw | ConvertFrom-Json
     if ($runtimeConfig.runtimeOptions.tfm -cne 'net10.0') { throw 'Product runtime configuration is not .NET 10.' }
     if ($Package) {
@@ -166,7 +169,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $source 'docs/daily-panel-usage.md') -Destination (Join-Path $payload '使用说明.md')
     Copy-Item -LiteralPath (Join-Path $source 'THIRD_PARTY_NOTICES.md') -Destination $payload
     Copy-Item -LiteralPath (Join-Path $source 'licenses') -Destination $payload -Recurse
-    $publicProvenance = [ordered]@{ product='CodexDaily'; version='0.2.0'; sourceCommit=$revision; sourceTree=$tree; sdk=$record.sdkActual; runtime=$record.runtimeExpected; targetFramework=$record.targetFramework; runtimeIdentifier=$record.runtimeIdentifier; selfContained=$record.selfContained; compiledSources=@($record.compilerInputs | Where-Object { $_.project -in @('CodexUsage.Core','CodexUsage.DailyCore','CodexUsage.DailyPanel') } | ForEach-Object { $_.file } | Where-Object { $_.path -notlike '../*' }); verificationScope='Synthetic build-time checks only; ordinary EXE, UI and sustained acceptance are separate gates.' }
+    $publicProvenance = [ordered]@{ product='CodexDaily'; version=$version; sourceCommit=$revision; sourceTree=$tree; sdk=$record.sdkActual; runtime=$record.runtimeExpected; targetFramework=$record.targetFramework; runtimeIdentifier=$record.runtimeIdentifier; selfContained=$record.selfContained; compiledSources=@($record.compilerInputs | Where-Object { $_.project -in @('CodexUsage.Core','CodexUsage.DailyCore','CodexUsage.DailyPanel') } | ForEach-Object { $_.file } | Where-Object { $_.path -notlike '../*' }); verificationScope='Synthetic build-time checks only; ordinary EXE, UI and sustained acceptance are separate gates.' }
     $publicProvenance | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $payload 'BUILD-PROVENANCE.json') -Encoding utf8NoBOM
     $privacyReport = Join-Path $output 'artifact-privacy.json'
     $privacyRunner = Join-Path $output 'invoke-artifact-privacy.ps1'
@@ -186,7 +189,7 @@ try {
         foreach ($required in @('CodexDaily.exe','CodexDaily.dll','CodexUsage.Core.dll','CodexUsage.DailyCore.dll','coreclr.dll','hostfxr.dll','hostpolicy.dll','PresentationFramework.dll')) {
             if (-not (Test-Path -LiteralPath (Join-Path $payload $required) -PathType Leaf)) { throw "Self-contained payload missing $required" }
         }
-        $zip = Join-Path $output 'CodexDaily-v0.2.0-win-x64.zip'
+        $zip = Join-Path $output "CodexDaily-v$version-win-x64.zip"
         Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip -CompressionLevel Optimal
         $record.package = Get-BuildFileEvidence $zip $output
         "$($record.package.sha256)  $($record.package.path)" | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii

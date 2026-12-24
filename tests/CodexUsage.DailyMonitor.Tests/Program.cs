@@ -6,6 +6,8 @@ if (args is ["--observed-evidence", var group]) { await ObservedEvidenceTests.Ru
 if (args is ["--monitor-disposal"]) { await MonitorDisposalTests.RunAsync(); return; }
 if (args is ["--discovery"]) { await DiscoveryCancellationTests.RunAsync(); return; }
 if (args is ["--source-limit"]) { await SourceLimitTests.RunAsync(); return; }
+if (args is ["--volume", var scenario]) { await HighVolumeTests.RunAsync(scenario); return; }
+if (args is ["--large-lines"]) { EnvelopeValidatorTests.Run(); await OversizedLineTests.RunAsync(); return; }
 if (args is ["--tool-timing"]) { await ToolTimingTests.RunAsync(); return; }
 
 var directory = Path.Combine(Path.GetTempPath(), "CodexDaily-tests-" + Guid.NewGuid().ToString("N"));
@@ -83,6 +85,7 @@ try
     await MonitorDisposalTests.RunAsync();
     await DiscoveryCancellationTests.RunAsync();
     await SourceLimitTests.RunAsync();
+    await HighVolumeTests.RunAsync();
     Console.WriteLine($"RESULT: {passes} passed, 0 failed");
 }
 finally { Directory.Delete(directory, true); }

@@ -180,7 +180,7 @@ internal sealed class DailyController : IDisposable
     }
 
     private Task<DailySnapshot> ReadFromMonitorAsync(CancellationToken cancellationToken) =>
-        Task.Run(() => _monitor!.RefreshAsync(DateTimeOffset.UtcNow, cancellationToken), cancellationToken);
+        Task.Run(() => _monitor!.ReadSnapshotAsync(DateTimeOffset.UtcNow, cancellationToken), cancellationToken);
 
     private async Task<DailySnapshot?> TryReadSnapshotAsync()
     {

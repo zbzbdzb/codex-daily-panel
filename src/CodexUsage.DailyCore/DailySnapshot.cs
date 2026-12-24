@@ -10,6 +10,10 @@ public sealed record DailySnapshot(DateOnly Day, DateTimeOffset UpdatedAt, long?
     int SourceCount, bool IsPartial, string Status, WeeklyAllowance? Weekly)
 {
     public IReadOnlyList<DailyIssue> Issues { get; init; } = [];
+    // Null denotes a snapshot from a producer that did not supply this field.
+    public int? RequestCount { get; init; }
+    public int? UsageTurnCount { get; init; }
+    public int? ReconciledUsageTurnCount { get; init; }
     public int TimedTurnCount { get; init; }
     public int ExcludedTimingTurnCount { get; init; }
     public double? ExcludedWaitSeconds { get; init; }

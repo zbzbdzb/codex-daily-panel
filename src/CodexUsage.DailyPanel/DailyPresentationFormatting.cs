@@ -21,6 +21,23 @@ internal static class DailyPresentationFormatting
     internal static string WeeklyUnavailable(DailyPresentationProjection view, DailyStrings strings) =>
         strings[view.Issues.Any(x => x.Code == DailyIssueCodes.WeeklyExpired) ? "ExpiredWeekly" : "NoWeekly"];
 
+    internal static string RequestCoverage(DailySnapshot? snapshot, DailyStrings strings)
+    {
+        if (snapshot is not { RequestCount: > 0, SourceCount: > 0 }) return "";
+        string requests = snapshot.RequestCount == 1 ? strings["OneRequest"]
+            : strings.Format("CountedRequests", Exact(snapshot.RequestCount, strings));
+        string sources = snapshot.SourceCount == 1 ? strings["OneSource"]
+            : strings.Format("CountedSources", Exact(snapshot.SourceCount, strings));
+        var counts = requests + " · " + sources;
+        return TurnMatches(snapshot, strings) is { } matches
+            ? counts + " · " + strings["TurnTotalsMatched"] + " " + matches : counts;
+    }
+
+    private static string? TurnMatches(DailySnapshot value, DailyStrings strings) =>
+        value.UsageTurnCount is > 0 && value.ReconciledUsageTurnCount is >= 0
+            && value.ReconciledUsageTurnCount <= value.UsageTurnCount && value.UsageTurnCount <= value.RequestCount
+            ? Exact(value.ReconciledUsageTurnCount, strings) + "/" + Exact(value.UsageTurnCount, strings) : null;
+
     internal static string Quality(DailyPresentationProjection view, DailyStrings strings)
     {
         var values = new List<string>();
@@ -70,6 +87,8 @@ internal static class DailyPresentationFormatting
         void Line(string key, string val) => text.AppendLine(strings[key] + ": " + val);
         Line("Input", Exact(value.InputTokens, strings)); Line("Output", Exact(value.OutputTokens, strings));
         Line("Total", Exact(DailyFormatting.TotalTokens(value.InputTokens, value.OutputTokens), strings));
+        if (value.RequestCount is >= 0) Line("UniqueRequests", Exact(value.RequestCount, strings));
+        if (TurnMatches(value, strings) is { } matches) Line("TurnTotalsMatched", matches);
         Line("CachedInput", Exact(value.CachedInputTokens, strings)); Line("Cache", DailyFormatting.CacheRate(value.InputTokens, value.CachedInputTokens));
         Line("Uncached", Exact(DailyFormatting.Uncached(value.InputTokens, value.CachedInputTokens), strings)); Line("Reasoning", Exact(value.ReasoningTokens, strings));
         Line("Speed", DailyFormatting.Tps(value.AverageTps) is "—" ? strings["Unavailable"] : DailyFormatting.Tps(value.AverageTps) + " tok/s");

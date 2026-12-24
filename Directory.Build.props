@@ -4,10 +4,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <SourceRevisionId Condition="'$(SourceRevisionId)' == '' and '$(CodexSourceRevision)' != ''">$(CodexSourceRevision)</SourceRevisionId>
-    <InformationalVersion Condition="'$(CodexSourceRevision)' != ''">0.2.0+$(CodexSourceRevision)</InformationalVersion>
-    <InformationalVersion Condition="'$(CodexSourceRevision)' == ''">0.2.0-local</InformationalVersion>
+    <InformationalVersion Condition="'$(CodexSourceRevision)' != ''">$(Version)+$(CodexSourceRevision)</InformationalVersion>
+    <InformationalVersion Condition="'$(CodexSourceRevision)' == ''">$(Version)-local</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Deterministic>true</Deterministic>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>

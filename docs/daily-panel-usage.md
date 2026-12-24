@@ -1,4 +1,4 @@
-# CodexDaily v0.2.0 使用说明
+# CodexDaily v0.2.1 使用说明
 
 CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压完整目录，双击 `CodexDaily.exe`，再点击通知区域的蓝底白色柱状图。找不到时，展开任务栏的 **∧** 隐藏图标区，或在解压目录的 PowerShell 中运行以下命令。
 
@@ -22,9 +22,9 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 
 键盘快捷键在面板获得焦点、下拉列表收起时使用。复制后会短暂显示“已复制”，写入失败时会提示重试。滚动查看“明细与统计范围”中的缓存、推理、会话、回合、计时覆盖和时区。底部操作按钮保持可见。
 
-通常每 10 秒读取一次，读取积压时每秒继续。面板隐藏时仍会刷新。暂停后已经开始的读取可以完成，恢复会请求一次新读取。忙时连续手动刷新会合并为至多一次后续读取。托盘提示会列出总 token、估算速度和状态。
+通常每 10 秒读取一次。首次启动或跨日时，面板在后台分批读取当前日志，文件较大时需要多等片刻。积压仍在增长时，每秒继续读取。面板隐藏时仍会刷新。暂停后已经开始的读取可以完成，恢复会请求一次新读取。忙时连续手动刷新会合并为至多一次后续读取。托盘提示会列出总 token、估算速度和状态。
 
-普通模式以当前用户和规范化的日志根目录区分实例。再次打开同一路径时，程序请求现有窗口显示在鼠标指针所在的屏幕上，新进程随后退出。只改 `--settings-dir` 不会另开实例。不同日志根可以各自运行。路径规范化无法识别所有符号链接、联接和短路径别名。演示、渲染、快照模式独立运行。
+升级前请在托盘菜单中退出旧版，再从新目录运行 `CodexDaily.exe --show`。普通模式以当前用户和规范化的日志根目录区分实例。再次打开同一路径时，程序请求现有窗口显示在鼠标指针所在的屏幕上，新进程随后退出。只改 `--settings-dir` 不会另开实例。不同日志根可以各自运行。路径规范化无法识别所有符号链接、联接和短路径别名。演示、渲染、快照模式独立运行。
 
 ## 看一段工作期间的用量变化
 
@@ -80,9 +80,12 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 
 - 本机时区的今日请求，来自选定 home 下的 `sessions` 和 `archived_sessions`。路径按显式 `--codex-home <目录>`、非空白的 `CODEX_HOME`、用户目录的 `.codex` 的顺序确定。
 - 只汇总根会话，不计子代理、云任务、其他机器以及服务端未落入本机日志的用量。并非账号全部 token 账单。
-- 程序优先查找当天更新的日志，包括保存在旧日期目录中、今天继续使用的会话。两个目录合计最多纳入 32 个合格文件。恰好 32 个且完整可读时，数量本身不触发 Partial。发现第 33 个时，面板和复制文字会说明来源上限。文件被锁定、不可读取或格式损坏会另行提示。
-- 每个文件最多保留 25,000 个统计事件，所有来源合计最多 50,000 个。单次刷新最多读取 64 MiB，单个读取批次与普通解析单行的上限分别为 4 MiB。这些数字不限制单个日志文件的总大小。程序还会保留有限的历史统计，供修订和跨日回合核对。
-- 超过 4 MiB 的 `response_item` / `turn_context` 普通消息行和 `compacted` 上下文压缩记录，会在持续校验完整 JSON、UTF-8、唯一根类型及结构后丢弃正文，不因此误报 token 统计不完整。工具调用与返回的允许时序字段会以有界流式方式提取，即使字段位于大段正文之后也可读取。无法识别的超大工具时序会让相应来源的估算 TPS 不可用。超大的统计行、未知根类型、歧义或损坏行仍标记 Partial，不能静默漏算。
+- 面板检查两个目录中当天更新的所有合格日志，也包括保存在旧日期目录、今天继续写入的会话。遇到锁定、损坏或无法访问的文件时，面板保留可核验小计，也会说明数据可能不完整。
+- **去重请求数**按本机根会话中符合条件的请求身份计算。归档副本和修订不会增加请求数。**日志来源**是纳入监测的文件数，可能包括副本或暂时锁定的文件。复制统计及 JSON 快照分别提供这两个数值，JSON 字段为 `RequestCount` 和 `SourceCount`。
+- **回合对账相符**的分母是今天有已计入请求的回合数，分子是请求合计与最新有效回合快照的输入、输出、缓存、推理和总量都一致的回合数。例子中的 `9/10` 表示 10 个回合中有 9 个核对相符。JSON 对应字段为 `ReconciledUsageTurnCount` 和 `UsageTurnCount`。跨午夜的回合用全部请求核对，今日用量只取今天发生的请求。核对相符不保证未落盘的请求或旧格式快照均已覆盖。
+- 回合尚未结束时也会核对。有效回合累计总量大于请求合计时，面板会提示可能缺少请求，继续保留已核实的小计。缺失、冲突或较小的快照不能证明少了多少用量。程序不会直接用快照补差。
+- 每批读取最多 4 MiB。面板与命令行快照分批读到本轮观察到的文件长度，后续追加继续从已读位置处理。v0.2.1 取消了原先按文件数和事件数截断用量的限制。内存需求取决于实际统计事件、身份和时间证据的数量。监测器读完一整行到文件末尾后会释放行缓冲区。
+- 普通统计行的读取上限是 4 MiB。超大行使用流式校验，只有结构完整且类型明确的 `response_item`、`turn_context`、`compacted` 或 `event_msg.item_completed` 通知可以丢弃正文。工具事件只提取允许的时序字段。无法识别的超大工具时序会影响速度估算。超大的统计行、未知类型、存在歧义或损坏的行仍会触发不完整提示。
 - 只投影统计字段到内存。不保存聊天正文、不读取认证文件、不发起账号查询。日志以只读共享方式打开。统计不会写回 Codex。
 - 历史分类、首现、闭合及冲突依据只保留在当前 monitor 实例内。重启后的新实例无法证明启动前已丢失来源的完整性。头部/读取边界探针也不保证发现任意内部改写。证据容量不足或未知尾部可能使统计继续保守地标记 Partial。
 
@@ -94,7 +97,7 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 
 已知为零的统计仍显示 `0`。`No data` 不是零用量的证明。缺失依据仍影响当前统计时保留 Partial。依据恢复或不再影响当前统计后解除对应提示。其他缺失或冲突仍可使整体保持 Partial，恢复冲突记录不自动恢复时长/TPS 资格。`Partial=false` 不代表完整账号账单。
 
-同一天混合出现现代请求和旧格式快照时，若无法证明快照已被现代请求覆盖，保留已确认的现代请求小计，并提示“统计不完整：旧格式快照覆盖关系未知，无法还原全部今日用量”。其他会话或回合存在现代请求，不能消除这项提示。已完整对账的镜像快照不会重复累计或触发这项告警。覆盖未知时保留小计与提示。历史合成回归不代表当前完整交付已完成普通 EXE 验收。
+同一天混合出现现代请求和旧格式快照时，若无法证明快照已被现代请求覆盖，面板会保留可核验小计，并提示“为避免重复，旧格式快照未另行累加，可能漏计。”其他会话或回合存在现代请求，不能消除这项提示。已完整对账的镜像快照不会重复累计或触发这项告警。
 
 **总 token（Total tokens）** 为输入与输出相加，在面板、托盘提示和复制统计中同时提供。缓存和推理不再另加。输入或输出未知、无效或总和超出整数范围时保持未知。统计不完整时托盘提示同时包含“统计不完整 / Partial”状态。
 
@@ -143,7 +146,7 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 | `0` | 正常完成/退出，或收到既有普通实例的本地激活协议确认。协议确认不单独证明窗口已可见 |
 | `1` | 执行失败，例如输出不可写、启动失败或已有实例无法激活 |
 | `2` | 参数或路径无效 |
-| `3` | snapshot 已输出，但首次读取及最多 64 轮补读后仍有积压 |
+| `3` | 已写入可核验的快照，初次扫描及一次补读后仍有积压。持续写入或文件被替换时可稍后再试 |
 
 snapshot 返回 0 不要求 `IsPartial=false`，也不证明真实账号完整。输出文件的父目录必须已存在。render/snapshot 会覆盖指定的已有文件，请选择新路径。snapshot 失败时尽力写入异常类型。输出本身不可写时可能没有 JSON 文件，避免因此再次抛出写入异常。程序是 WinExe。从 PowerShell 观察退出码时可用 `Start-Process -Wait -PassThru`，不要把异步启动完成当作应用已退出。
 
@@ -186,6 +189,6 @@ Extract the complete Windows x64 ZIP into a new folder. Run `CodexDaily.exe` and
 
 **Partial** means only a verifiable subtotal is available. Comparisons keep this qualification if either reading is partial. **Stale** shows an earlier dated reading. Missing counts appear as a dash. Missing, stale or reversed readings cannot produce a new delta.
 
-The panel reads up to 32 eligible log files across `sessions` and `archived_sessions` combined. With 33 or more, the panel and copy include a limit notice. An unreadable or malformed file can trigger a separate warning. Counts cover local root sessions only. Subagents, remote-only tasks and other computers are outside this scope.
+The panel scans eligible files in both `sessions` and `archived_sessions` in batches. The total card shows the number of unique root requests and monitored files. Replayed requests count once, and corrections stay on the original day. Legacy cumulative snapshots may overlap with known requests, so they are never added separately. A locked or malformed log can also trigger a coverage warning. Subagents, remote-only tasks and other computers are outside this scope. Exit an older tray instance before opening an updated build.
 
 The weekly bar shows the remaining balance reported in a local log. Zero, expired and missing balances have different displays. A log snapshot may lag behind actual account usage. For an isolated example, use `CodexDaily.exe --demo --show --settings-dir .\example-settings`. Use `--codex-home` to select a log root. Do not combine `--show`, `--render` or `--snapshot` with one another. The JSON snapshot does not contain the in-memory mark.

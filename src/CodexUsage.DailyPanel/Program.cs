@@ -47,9 +47,11 @@ internal static class Program
                     return 0;
                 }
                 using var monitor = new SessionLogMonitor(home, TimeZoneInfo.Local);
-                var result = monitor.RefreshAsync(DateTimeOffset.UtcNow).GetAwaiter().GetResult();
-                for (var round = 0; monitor.IsLoading && round < 64; round++)
-                    result = monitor.RefreshAsync(DateTimeOffset.UtcNow).GetAwaiter().GetResult();
+                var result = monitor.ReadSnapshotAsync(DateTimeOffset.UtcNow).GetAwaiter().GetResult();
+                // Each pass covers the initially observed data, regardless of
+                // size. Retry concurrent growth without chasing a busy writer forever.
+                if (monitor.IsLoading || result.Issues.Any(i => i.Code == DailyIssueCodes.TimestampFuture))
+                    result = monitor.ReadSnapshotAsync(DateTimeOffset.UtcNow).GetAwaiter().GetResult();
                 File.WriteAllText(snapshot, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
                 return monitor.IsLoading ? 3 : 0;
             }

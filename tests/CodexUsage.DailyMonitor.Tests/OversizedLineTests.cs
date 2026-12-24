@@ -46,6 +46,8 @@ internal static class OversizedLineTests
         {
             await CheckRow("{\"type\":\"response_item\",\"payload\":{\"text\":\"", "\"}}\n", false, "oversized ordinary response retains complete statistics");
             await CheckRow("{\"type\":\"compacted\",\"payload\":{\"text\":\"", "\"}}\n", false, "oversized known compacted envelope retains complete statistics");
+            await CheckRow("{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"text\":\"", "\"}}}\n", false, "oversized item notification does not create a statistics gap");
+            await CheckRow("{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"text\":\"", "\",\"type\":\"token_count\"}}\n", true, "duplicate payload type after large item cannot hide a usage snapshot");
             await CheckRow("{\"payload\":{\"type\":\"token_usage_record\",\"text\":\"", "\"},\"type\":\"response_item\"}\n", false, "root type after huge body is classified structurally");
             await CheckRow("{\"type\":\"response_item\",\"payload\":{\"text\":\"", "\"},\"type\":\"token_usage_record\"}\n", true, "duplicate root type cannot hide statistics");
             await CheckRow("{\"type\":\"token_usage_record\",\"payload\":{\"text\":\"", "\"}}\n", true, "oversized statistical envelope remains partial");

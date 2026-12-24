@@ -7,6 +7,8 @@ internal static class EnvelopeValidatorTests
     public static void Run()
     {
         string[] valid = [
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"message\"}}}",
+            "{\"payload\":{\"item\":\"text\",\"type\":\"item_completed\"},\"type\":\"event_msg\"}",
             "{\"type\":\"response_item\"}",
             "{\"payload\":{\"type\":\"token_usage_record\",\"text\":\"compaction summary\"},\"type\":\"compacted\"}",
             " { \"payload\": [null,true,false,{},[],0,-0,12,-13.45,1e2,2E-3,3e+4], \"type\":\"response_item\" }\r",
@@ -16,6 +18,12 @@ internal static class EnvelopeValidatorTests
             "{\"type\":\"response_item\",\"payload\":" + new string('[', 63) + "null" + new string(']', 63) + "}"
         ];
         string[] invalid = [
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_usage_record\"}}",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"type\":\"item_completed\"}}",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"ty\\u0070e\":\"token_count\"}}",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"schema_version\":2}}",
+            "{\"type\":\"event_msg\",\"payload\":{\"item\":{\"type\":\"item_completed\"}}}",
+            "{\"type\":\"event_msg\",\"schema_version\":\"unknown\",\"payload\":{\"type\":\"item_completed\"}}",
             "", "{}", "[]", "\"response_item\"", "null", "{\"type\":\"unknown\"}",
             "{\"type\":\"response_item\",\"type\":\"response_item\"}",
             "{\"type\":\"response_item\",\"a\":1,\"\\u0061\":2}",

@@ -172,6 +172,33 @@ internal static partial class Program
                         "The updated panel is missing the day-change reason");
                 }));
 
+            var counted = Fixture() with
+            {
+                RequestCount = 2_135, SourceCount = 41, IsPartial = true,
+                UsageTurnCount = 24, ReconciledUsageTurnCount = 23,
+                Issues = [new(DailyIssueCodes.LegacyCoverageUnknown), new(DailyIssueCodes.LocalRootScope)]
+            };
+            var overlap = chinese ? "为避免重复，旧格式快照未另行累加，可能漏计。"
+                : "Older snapshots may overlap and were not added separately. The daily total may be incomplete.";
+            TestCopyActions("usage card explains counted requests and excludes uncertain legacy snapshots", language,
+                new() { Snapshot = counted }, Now,
+                window =>
+                {
+                    var count = ById<TextBlock>(window, "RequestCoverage");
+                    Require(count.IsVisible && count.Text == (chinese ? "去重请求 2,135 笔 · 日志来源 41 份 · 回合对账相符 23/24"
+                        : "2,135 unique requests · 41 log files · Turn totals matched 23/24"),
+                        "Request coverage should accompany the total");
+                    Require(ById<TextBlock>(window, "DataIssues").Text.Contains(overlap, StringComparison.Ordinal),
+                        "Legacy snapshots should not be counted twice");
+                },
+                copy =>
+                {
+                    RequireCopyLine(copy, chinese ? "去重请求数: 2,135" : "Unique requests: 2,135");
+                    RequireCopyLine(copy, chinese ? "日志来源: 41" : "Sources: 41");
+                    RequireCopyLine(copy, chinese ? "回合对账相符: 23/24" : "Turn totals matched: 23/24");
+                    Require(copy.Contains(overlap, StringComparison.Ordinal), "Copy must explain the same uncertainty as the card");
+                });
+
             var sourceLimit = DailyIssue.With(DailyIssueCodes.SourceLimitReached, ("limit", "32"));
             var capped = Fixture() with
             {

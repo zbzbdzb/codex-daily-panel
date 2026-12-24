@@ -30,6 +30,7 @@ public static class DailyIssueCodes
     public const string RequestTokensInvalid = "request.tokens_invalid";
     public const string TokenFieldsMissing = "tokens.fields_missing";
     public const string TokenOverflow = "tokens.overflow";
+    public const string TurnTokenMismatch = "tokens.turn_mismatch";
     public const string LegacyCoverageUnknown = "legacy.coverage_unknown";
     public const string CurrentStartConflict = "activity.start_conflict";
     public const string TurnTimeConflict = "timing.event_conflict";
