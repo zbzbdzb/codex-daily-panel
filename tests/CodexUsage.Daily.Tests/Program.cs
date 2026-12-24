@@ -264,6 +264,23 @@ Test("Actual weekly window shows latest valid original sample timestamp", () => 
 Test("Expired weekly window is unavailable", () => {
     var s = Sum([new QuotaEvent("root", now.AddMinutes(-1), "bucket", null, new QuotaWindow(40, 10080, now))]); Need(s.Weekly is null, "expired quota shown");
 });
+Test("Only an unambiguous expired weekly reading carries the expiry notice", () => {
+    var at = now.AddMinutes(-3);
+    var spent = new QuotaEvent("root", at, "weekly", null, new QuotaWindow(40, 10080, now));
+    bool Expired(DailySnapshot snapshot) => snapshot.Issues.Count(x => x.Code == DailyIssueCodes.WeeklyExpired) == 1;
+    var expired = Sum(Completed().Append(spent));
+    Need(expired.Weekly is null && Expired(expired) && !expired.IsPartial, "a reset must survive reaggregation as an informational issue");
+    var old = new QuotaEvent("root", now.AddMinutes(-16), "weekly", null, new QuotaWindow(35, 10080, null));
+    Need(Expired(Sum([old])), "a reading with no reset expires after 15 minutes");
+    Need(!Expired(Sum([])), "no data is not expired");
+    Need(!Expired(Sum([spent, new QuotaEvent("root", at, "weekly", null, new QuotaWindow(99, 10080, now))])),
+        "an equal-time conflict did not establish an expired reading");
+    Need(!Expired(Sum([spent, new QuotaEvent("root", at, "other", null, new QuotaWindow(70, 10080, now))])),
+        "two expired accounts do not establish one balance");
+    var fresh = new QuotaEvent("root", now, "other", null, new QuotaWindow(100, 10080, now.AddHours(1)));
+    var replacement = Sum([spent, fresh]);
+    Need(replacement.Weekly?.UsedPercent == 100 && !Expired(replacement), "a current, exhausted window must win");
+});
 Test("A 300-minute quota cannot be labeled weekly", () => {
     var s = Sum([new QuotaEvent("root", now, "bucket", new QuotaWindow(25, 300, now.AddHours(1)), null)]); Need(s.Weekly is null, "short window mislabeled weekly");
 });
@@ -285,5 +302,6 @@ Test("Same-bucket equal-time quota mirrors across chats remain one allowance", (
 
 LegacyIntegrityTests.Run(Test);
 HistoricalDurationTests.Run(Test);
+ClosedStartQualityTests.Run(Test);
 Console.WriteLine($"Daily aggregation: {checks - failures}/{checks} passed; {failures} failed.");
 return failures == 0 ? 0 : 1;

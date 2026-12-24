@@ -1,79 +1,69 @@
 # CodexDaily
 
-Windows 托盘统计面板：查看本机 Codex 今日根会话的 token 用量、扣除首字和工具等待后的估算平均 TPS、活动时长，以及日志报告的周额度快照。
+在 Windows 托盘里看今天的 Codex 用量。在开始一段工作前点一下**记下当前值**，回来就能看到这段时间输入、输出和总 token 各变了多少。
 
-启动后驻留托盘，不占任务栏。点击蓝色柱状图图标展开面板；再次点击、点击外部或按 Esc 收起。托盘提示显示今日总 token 与估算 TPS（≈）。
+[下载 Windows x64 便携版](https://github.com/zbzbdzb/codex-daily-panel/releases)　·　[使用说明](docs/daily-panel-usage.md)　·　[English quick start](docs/daily-panel-usage.md#english-quick-start)
 
-## 环境要求
+<p>
+  <img src="docs/images/daily-zh.png" width="350" alt="浅色中文面板，显示今日总量、输入输出、速度和周额度">
+  <img src="docs/images/change-en.png" width="350" alt="Dark panel showing a change of 140 tokens since the mark">
+</p>
 
-- Windows x64。
-- 构建：PowerShell 7 与固定的 .NET SDK 9.0.318，需具备 .NET / Windows Desktop targeting packs。
-- 运行：.NET 9 Windows Desktop Runtime。
+*两张图都使用合成数据。左图展示今日概览，右图展示标记后的变化。*
 
-项目不依赖外部 NuGet 包，`NuGet.Config` 清空包源。当前 InformationalVersion（构建信息版本）为 `0.1.0-daily.20261021-r5`；本次修复的准确版本以 Git 提交及完整构建记录为准，不能仅凭该标识或 EXE 文件名识别。
+## 开始使用
 
-## 构建与分层验证
+1. 在 [Releases](https://github.com/zbzbdzb/codex-daily-panel/releases) 的 v0.2.0 发布页选择 `CodexDaily-v0.2.0-win-x64.zip`，把整个 ZIP 解压到新文件夹。自包含版已带运行时。保留同目录的 DLL、说明和许可文件。
+2. 双击 `CodexDaily.exe`。在任务栏通知区域点击蓝底白色柱状图。图标可能收在 **∧** 中。再次运行同一日志目录的程序也能打开已有面板。
+3. 看一眼日期和状态。无数据时，先在 Codex 完成一轮对话，或用文件夹按钮检查日志目录，按 **F5** 刷新。需要浅色、深色或切换英文时，展开**外观与语言**。
 
-在仓库根目录执行，输出目录必须尚不存在：
+也可以在解压目录的 PowerShell 里直接打开面板。
+
+```powershell
+.\CodexDaily.exe --show
+```
+
+只想试用界面时，运行 `.\CodexDaily.exe --demo --show` 查看合成数据。要选择自己的日志目录，例如 `D:\CodexHome`，可运行 `.\CodexDaily.exe --show --codex-home "D:\CodexHome"`。
+
+## 日常操作
+
+| 想做什么 | 在面板中操作 |
+| --- | --- |
+| 看这段时间的变化 | 有读数后点**记下当前值**。如果总量从 420 变为 560，会看到 `+140`，并列出输入和输出的变化。 |
+| 重新开始或结束比较 | 点**重新标记**更换起点，或点**清除**回到普通统计。隐藏面板会保留标记，退出或跨越本地午夜会清除。 |
+| 复制准确读数 | 点击**复制统计**或按 **Ctrl+C**。包含完整整数、时间、统计范围和数据状态。有标记时还会带上变化和起止读数时间。 |
+| 控制刷新 | 在面板或托盘右键菜单暂停、恢复自动刷新。暂停时仍可按 **F5** 单次刷新。暂停只影响本面板。 |
+| 收起和退出 | **Esc**、右上角的 **×** 或点击外部可收起面板。底部电源按钮或托盘菜单的**退出面板**会结束程序。 |
+
+## 数字怎么读
+
+- **统计范围**为选定日志目录中的本机根会话。其他窗口的用量、延迟写入和修订也会影响变化值。变化可以为负。任一端统计不完整时，仅比较两次可核验的小计。读取失败、旧日期或读数时间倒退时，面板暂停显示差值。
+- **总 token** 等于输入加输出。同一请求按身份去重并处理修订。输入已含缓存，输出已含推理。未知显示 `—`，只有确知为零才显示 `0`。面板最多纳入两个来源目录合计 32 个合格日志文件，达到第 33 个时会显示限制和小计。
+- **估算速度**用合格完成回合的输出量除以这组回合的净处理秒数。计算净时间时，首 token 等待和工具等待重叠的部分只扣一次。数值仍会受到推理、网络和调度影响。展开**明细与统计范围**可看计时覆盖、缓存命中率和活动时长。
+- **周额度**来自本机日志快照。进度条显示剩余比例。到期或缺少可靠记录时，面板收起进度条并说明状态。程序不查询实时账号额度。
+
+## 日志和偏好
+
+普通模式优先使用 `--codex-home`，其次使用非空的 `CODEX_HOME`，最后使用当前用户目录下的 `.codex`。面板只读其中的 `sessions` 和 `archived_sessions`。子代理、云端未落地数据、其他设备和完整账号账单不在统计范围内。
+
+主题和语言默认保存在 `%LOCALAPPDATA%\CodexDaily\settings.json`。用 `--settings-dir` 可以指定独立配置目录。标记与用量比较仅在进程内保存。复制和导出会按你的操作写入剪贴板或指定文件，分享前请检查内容。
+
+## 构建与验证
+
+目标为 Windows x64。自包含包携带 .NET 10，框架依赖版本需要 .NET 10 Windows Desktop Runtime。构建使用 SDK 10.0.402，并核验运行时 10.0.13。SDK 9.0.318 独立复现历史 Core，九个原始 C# 文件和冻结 DLL 保持原字节。产品使用 .NET 10 从源码编译。
+
+先提交改动并保持工作区干净，使用全新的输出目录。详见[构建说明](docs/build-v020.md)和[第三方许可](THIRD_PARTY_NOTICES.md)。
 
 ```powershell
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
-pwsh -NoProfile -File scripts/build-daily-panel.ps1 -OutputDirectory artifacts/CodexDaily-local-win-x64
+pwsh -NoProfile -File scripts/build-daily-panel.ps1 `
+  -DotNetExecutable <SDK10-dotnet.exe> `
+  -LegacyDotNetExecutable <SDK9-dotnet.exe> `
+  -OutputDirectory <new-candidate-directory>
 ```
 
-脚本先在两个全新输出路径重建 Core，并逐字节核对冻结基准，再运行聚合、日志读取、格式和弹窗测试，生成发布目录，并针对其中的 DLL 运行合成数据驱动的 WPF 控件夹具。它在相邻的 `.verification` 目录保存构建、测试、界面渲染与文件哈希证据，最后生成 ZIP。已有交付不会被覆盖。控件夹具不替代普通 EXE 的同实例日志读取、托盘和退出验收。
+默认构建生成框架依赖版及验证证据。自包含交付另加 `-Package -RuntimeFeed <verified-local-feed>`，必须运行测试。构建脚本不上传或发布文件。
 
-只检查 Core 的源码构建与字节一致性，不运行面板、业务测试或发布流程：
+用包内的 `BUILD-PROVENANCE.json` 和 `--version` 核对构建来源。对应版本发布页记录受测 ZIP 的校验和、Windows 环境与验收范围。窗口渲染比例和物理显示器 DPI 分开记录。持续运行结果只覆盖实测时段。源码与包在最终验收前冻结，后续结果写入对应 PR 和 Release。PR #1 与 [3a16 历史候选记录](docs/v020-validation-status.md) 只适用于对应的历史版本。
 
-```powershell
-$env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
-pwsh -NoProfile -File scripts/verify-core-build.ps1 -OutputDirectory artifacts/Core-rebuild-local
-```
-
-该目录也必须尚不存在。源码来源、全部文件哈希、构建配置及本次实际验证结果见[Core 源码与可复现构建](docs/core-source-build.md)。
-
-## 运行
-
-解压 ZIP，运行 `CodexDaily.exe`。路径优先级为显式 `--codex-home`、非空白的 `CODEX_HOME`、用户目录的 `.codex`；读取选定目录下的 `sessions` 和 `archived_sessions`。
-
-```powershell
-./CodexDaily.exe --codex-home <目录>
-./CodexDaily.exe --demo
-```
-
-面板提供复制统计、刷新、打开日志目录和退出操作，通常每 10 秒自动刷新，读取积压时每秒继续。托盘菜单的暂停只停止自动触发，不取消在途刷新；手动刷新仍可用，恢复会请求刷新。隔离验收应显式指定仅含合成日志的新目录。详细参数、容量和历史证据边界见[使用说明](docs/daily-panel-usage.md)。
-
-## TPS 口径
-
-对同一组可核验的完整完成回合：
-
-```text
-净处理时间 = 回合总耗时 − 首 token 等待与工具等待区间的并集
-估算平均 TPS = 对应回合输出 token 总量 ÷ 净处理秒数总量
-```
-
-TTFT 直接读取整轮日志字段，工具等待以调用与返回的时间戳配对。并行工具和首字等待的重叠区间只扣一次。缺失、冲突或无法归属的记录，以及非正净时长，不参与估算；不会回退到包含等待的旧口径。面板显示纳入和排除回合数。
-
-整轮首 token 未必等同可见首字，也不能还原每次模型请求的延迟；剩余时间可能包含推理、网络和调度。这是日志估算平均速度，不是实时或纯解码 TPS。今日 token 总量仍统计全部有效请求，活动时长仍包含等待。
-
-## 数据范围与隐私
-
-仅统计本机日志中可识别的根会话，不汇总子代理、云任务、其他机器或账号完整账单。周额度是本地日志中的历史快照。
-
-程序只读打开日志，只保留允许的数值、时间戳和哈希身份，不读取认证文件、不进行账号查询、不保存聊天正文或工具参数/输出，也不写回 Codex。仓库包含合成测试输入、执行记录及部分本地路径和环境信息；产品的只读行为与这些验证材料的内容分别核对。
-
-未知统计显示 `—`，已知为零才显示 `0`。`No data` 不代表没有用量；`Partial=false` 只表示当前可见范围没有触发对应完整性提示，不能证明账号账单完整。历史证据只在当前 monitor 实例中保留，无法识别启动前已经丢失的全部来源。
-
-## Core 源码与冻结基准
-
-面板和合成测试通过 `ProjectReference` 编译仓库内的 `src/CodexUsage.Core`。`frozen-core/CodexUsage.Core.dll` 保留为不变的历史核对基准，SHA-256：
-
-```text
-6B3D5C61F342C68D3C356DE726341AE93DD1C7321E7384C3892D42618A363EEE
-```
-
-恢复的 9 份原始 C# 文件在固定 SDK 和 Release 配置下可重建出与该 DLL 字节一致的产物。源码逐字节保留；Core 的 Release 配置关闭调试信息，构建核验脚本会检查两次输出及历史基准。该结论限于 Core DLL，不代表发布 ZIP、WPF 程序或其他环境的全部产物均已证明可复现。第三方参考与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 `licenses/`；其中旧集成参考的署名一并保留，不代表本面板启用那些集成。
-
-## 验证范围
-
-构建脚本验证统计、读取边界、超大 JSON/UTF-8、时间归属、重叠等待、托盘几何与点击状态及合成 WPF 控件布局。普通 EXE、实际 DPI 与资源观察的版本和结果另行记录；上述自动化不替代真实多屏混合 DPI、拔屏或长期稳定性验收。本次 PR 的修复、回归与证据边界见[PR #1 最终验证记录](docs/pr1-final-validation.md)。
+历史 SDK 验证曾自动生成并安装 ASP.NET Core HTTPS 开发证书，未核到撤销或清理记录。后续构建禁用了自动生成。应用的移除流程不处理历史开发证书。

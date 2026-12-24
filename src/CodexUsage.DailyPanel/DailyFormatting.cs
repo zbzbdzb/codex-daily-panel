@@ -12,11 +12,21 @@ internal static class DailyFormatting
     internal static string Tokens(long? value)
     {
         if (value is null or < 0) return "—";
+        if (value >= 1_000_000_000_000_000) return value.Value.ToString("0.##e0", English);
+        if (value >= 1_000_000_000_000) return (value.Value / 1_000_000_000_000d).ToString("0.##", English) + "T";
         if (value >= 1_000_000_000) return (value.Value / 1_000_000_000d).ToString("0.##", English) + "B";
         if (value >= 1_000_000) return (value.Value / 1_000_000d).ToString("0.##", English) + "M";
         if (value >= 10_000) return (value.Value / 1_000d).ToString("0.#", English) + "K";
         return value.Value.ToString("N0", English);
     }
+
+    // A positive balance must not look exhausted. Likewise, reserve 100% for zero use.
+    internal static string RemainingPercent(double usedPercent) => usedPercent switch
+    {
+        > 99.9 and < 100 => "<0.1",
+        > 0 and < 0.1 => ">99.9",
+        _ => (100 - usedPercent).ToString("0.#", English)
+    };
 
     internal static string Exact(long? value) => value is null or < 0 ? "暂无数据" : value.Value.ToString("N0", English);
     internal static string Tps(double? value) => value is { } number && double.IsFinite(number) && number >= 0 ? number.ToString("0.00", English) : "—";
@@ -66,7 +76,7 @@ internal static class DailyFormatting
         if (value.Weekly is { } weekly && double.IsFinite(weekly.UsedPercent) && weekly.UsedPercent is >= 0 and <= 100
             && (weekly.ResetsAt is null || weekly.ResetsAt > value.UpdatedAt))
         {
-            text.AppendLine("Weekly allowance remaining: " + (100 - weekly.UsedPercent).ToString("0.#", English) + "% (local log snapshot)");
+            text.AppendLine("Weekly allowance remaining: " + RemainingPercent(weekly.UsedPercent) + "% (local log snapshot)");
             text.AppendLine("Weekly snapshot observed: " + weekly.ObservedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", English));
             text.AppendLine("Weekly reset: " + (weekly.ResetsAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", English) ?? "Unavailable"));
         }
