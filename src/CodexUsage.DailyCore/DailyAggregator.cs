@@ -81,6 +81,7 @@ public static class DailyAggregator
         var today = observed.Where(x => InDay(x.Timestamp)).ToArray();
 
         var rejectedTurns = new HashSet<(string Session, string Turn)>();
+        var laterRequests = new HashSet<(string Session, string Turn)>();
         var accepted = new List<AcceptedRequest>();
         var modern = usable.OfType<UsageEvent>().Where(x => !x.Legacy).ToArray();
         foreach (var missing in modern.Where(x => string.IsNullOrWhiteSpace(x.RequestKey)
@@ -108,7 +109,17 @@ public static class DailyAggregator
             }
             var selected = versions[^1];
             // Do not fall back to an older revision when the latest one is from the future.
-            if (selected.Timestamp > now) { rejectedTurns.Add((selected.SessionKey, selected.TurnKey!)); continue; }
+            if (selected.Timestamp > now)
+            {
+                // A separate request wholly after this sample cannot invalidate
+                // its observed prefix. An unresolved correction still can.
+                var turn = (selected.SessionKey, selected.TurnKey!);
+                if (versions[0].Timestamp <= now || requestOrigins is not null
+                    && requestOrigins.TryGetValue((selected.SessionKey, selected.RequestKey!), out var first) && first <= now)
+                    rejectedTurns.Add(turn);
+                else laterRequests.Add(turn);
+                continue;
+            }
             // A request's first valid occurrence is lifecycle evidence. Revision
             // arrival time must neither move it to another day nor outside its turn.
             // Keep latest counters separately, with their original revision ordering.
@@ -330,7 +341,9 @@ public static class DailyAggregator
                 && Math.Abs((completed.Timestamp - startEvidence[0]).TotalMilliseconds - declared)
                     > Math.Max(1000d, declared * .05d);
             if (durationMismatch) Issue(DailyIssueCodes.DurationMismatch, "回合声明耗时与起止时间不一致");
-            var reconciliation = balance == TurnBalance.Matched;
+            // A completion followed by an unobserved request still cannot
+            // establish timing for a finished turn.
+            var reconciliation = balance == TurnBalance.Matched && !laterRequests.Contains((turn.Session, turn.Key));
             if (!reconciliation && relevantTurn) Issue(DailyIssueCodes.CompletionReconciliation, "完成回合快照缺失或对账不一致");
             var sameDay = endInOrder && durationStart is { } inferred && InDay(inferred) && beganAt is { } beganSameDay
                 && InDay(beganSameDay) && beganSameDay <= completed.Timestamp

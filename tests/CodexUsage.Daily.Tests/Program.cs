@@ -62,6 +62,24 @@ Test("Turn checks include the pre-midnight prefix and never imply coverage for a
     Equal(2, fields.GetProperty("UsageTurnCount").GetInt32(), "empty turn excluded");
     Equal(1, fields.GetProperty("ReconciledUsageTurnCount").GetInt32(), "prior prefix retained, missing evidence not verified");
 });
+Test("A distinct later request does not invalidate a verified prefix at the sample time", () => {
+    var first = Usage("root", "t", "a", a, now.AddMinutes(-1));
+    var later = Usage("root", "t", "b", b, now.AddMinutes(1), 2, a + b);
+    StatsEvent[] rows = [new MetadataEvent("root", end, false, null), first, later];
+    var cut = Sum(rows);
+    Equal(100L, cut.InputTokens, "exclude future inputs");
+    Equal(1, cut.ReconciledUsageTurnCount, "future request changed verified prefix");
+    Need(cut.Issues.Any(i => i.Code == DailyIssueCodes.TimestampFuture), "clock warning must remain");
+    var settled = Sum(rows, now.AddMinutes(2));
+    Equal(300L, settled.InputTokens, "include observed inputs");
+    Equal(1, settled.ReconciledUsageTurnCount, "full turn matches");
+    Need(!settled.IsPartial, "future warning did not expire");
+    var closed = Sum(Completed().Append(Usage("root", "turn", "later", b, now.AddMinutes(1), 2, a + b)));
+    Need(closed.AverageTps is null, "a future request on a closed turn cannot validate its timing");
+    var revision = Sum(rows.Append(later with { RequestKey = "a" })
+        .Append(Usage("root", "t", "c", b, now.AddSeconds(-10), 1)));
+    Equal(0, revision.ReconciledUsageTurnCount, "unresolved revision of an existing request verified");
+});
 Test("No observations remain unknown rather than zero", () => {
     var s = Sum([]); Need(s.InputTokens is null && s.OutputTokens is null && s.AverageTps is null && s.ProcessingSeconds is null && s.ActiveSeconds is null, "empty values must be unknown"); Equal(0, s.ChatCount, "chat count"); Equal(0, s.TimedTurnCount, "empty accepted count"); Equal(0, s.ExcludedTimingTurnCount, "empty excluded count"); Need(s.ExcludedWaitSeconds is null, "unknown waits must not imply observed zero"); Need(!s.IsPartial, "empty source is not a corrupt source");
 });
