@@ -2,7 +2,7 @@
 
 从 v0.2.1 开始，应用程序、构建来源清单和 ZIP 文件名使用 `Directory.Build.props` 中的同一版本号。打包时校验编译出的版本和导出提交。验证所用数据应保存在源码树及交付目录之外。
 
-产品构建固定 SDK `10.0.402`，目标 `net10.0` / `net10.0-windows`。构建脚本检查所选 SDK 安装中存在 .NETCore 与 WindowsDesktop `10.0.13`；自包含模式将运行时固定为 `10.0.13`。框架依赖构建的 runtimeconfig 声明 `frameworks` 为 `10.0.0`，不应称其已携带10.0.13。版本为 `0.2.0`；候选构建将完整源码提交加入 InformationalVersion。开发中的直接 build 使用 `0.2.0-local`，不能冒充已冻结候选。
+产品构建固定 SDK `10.0.402`，目标 `net10.0` / `net10.0-windows`。构建脚本检查所选 SDK 安装中存在 .NETCore 与 WindowsDesktop `10.0.13`。自包含模式将运行时固定为 `10.0.13`。框架依赖构建的 runtimeconfig 声明 `frameworks` 为 `10.0.0`，运行时由目标电脑提供。候选构建的 InformationalVersion 为版本号加上完整源码提交，例如 `0.2.1+<提交哈希>`。直接执行开发构建会得到 `0.2.1-local`。
 
 `src/CodexUsage.Core` 的九份原始 C# 和 `frozen-core/CodexUsage.Core.dll` 均保持原字节。`historical/core-sdk9` 用原 SDK `9.0.318`、原版本属性和原 DebugType 配置链接这九份文件，独立重建历史 DLL。它与 .NET 10 产品项目没有项目引用关系。新产品 Core 不要求等于旧 DLL 的哈希。
 
