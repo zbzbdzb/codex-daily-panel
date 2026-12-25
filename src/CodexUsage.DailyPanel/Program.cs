@@ -51,9 +51,20 @@ internal static class Program
                 File.WriteAllText(snapshot, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
                 return monitor.IsLoading ? 3 : 0;
             }
+            if (options.StartupAction is { } action)
+            {
+                var startup = LoginStartup.ForCurrentUser(home, options.SettingsDirectory);
+                var state = action == "status" ? startup.Read() : startup.SetEnabled(action == "on");
+                var failed = state is StartupState.Unavailable or StartupState.Conflict
+                    || action == "on" && state != StartupState.Enabled
+                    || action == "off" && state != StartupState.Disabled;
+                WriteConsole("Windows Startup shortcut: " + state, isError: failed);
+                return failed ? 1 : 0;
+            }
             using var instance = demo || options.Standalone ? null : SingleInstanceCoordinator.Acquire(home);
             if (instance is { IsPrimary: false })
             {
+                if (options.AutoStart) return 0;
                 if (instance.TryActivateFromLaunchAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult()) return 0;
                 WriteConsole("The existing CodexDaily instance could not be activated. Try again after it has finished exiting.", isError: true);
                 return 1;
@@ -86,6 +97,7 @@ internal static class Program
             }
             using var controller = new DailyController(application, window, home, demo,
                 options.Standalone ? null : settingsStore, settingsResult);
+            if (instance is not null) controller.BindStartup(LoginStartup.ForCurrentUser(home, options.SettingsDirectory));
             application.DispatcherUnhandledException += (_, e) =>
             {
                 if (e.Exception is OutOfMemoryException) return;
@@ -108,6 +120,7 @@ internal static class Program
                 WriteConsole("Snapshot operation failed: " + exception.GetType().Name, isError: true);
             }
             else if (render is not null) WriteConsole("Render operation failed: " + exception.GetType().Name, isError: true);
+            else if (options.AutoStart || options.StartupAction is not null) WriteConsole("Startup failed: " + exception.GetType().Name, isError: true);
             else MessageBox.Show(strings["StartupFailed"], strings["Title"], MessageBoxButton.OK, MessageBoxImage.Warning);
             return 1;
         }

@@ -6,8 +6,12 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
 {
     public bool ShowOnStartup { get; init; }
     public bool Standalone { get; init; }
+    public bool AutoStart { get; init; }
+    public string? StartupAction { get; init; }
 
-    public const string HelpText = "CodexDaily [--show | --window] [--codex-home <directory>] [--settings-dir <directory>]\n"
+    public const string HelpText = "CodexDaily [--show | --window | --autostart | --startup <action>] [--codex-home <directory>] [--settings-dir <directory>]\n"
+        + "  --autostart            Start in the tray without activating an existing instance\n"
+        + "  --startup on|off|status  Manage the current user's Windows Startup shortcut and exit\n"
         + "  --show                 Open the panel now (default: start in the tray)\n"
         + "  --window               Independent live window, no tray icon or settings writes\n"
         + "  --demo                 Show synthetic demo data\n"
@@ -27,6 +31,8 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         var demo = false;
         var show = false;
         var standalone = false;
+        var autoStart = false;
+        string? startupAction = null;
         var help = false;
         var version = false;
         string? render = null, snapshot = null, home = null, settings = null;
@@ -37,6 +43,12 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
                 case "--demo": demo = true; break;
                 case "--show": show = true; break;
                 case "--window": standalone = true; break;
+                case "--autostart": autoStart = true; break;
+                case "--startup":
+                    if (startupAction is not null || ++i == args.Length || args[i] is not ("on" or "off" or "status"))
+                    { error = "Specify --startup once with on, off or status."; return false; }
+                    startupAction = args[i];
+                    break;
                 case "--help": help = true; break;
                 case "--version": version = true; break;
                 case "--render": case "--snapshot": case "--codex-home": case "--settings-dir":
@@ -52,6 +64,9 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         }
         // Information-only invocations do not resolve paths or consult the environment.
         if (help || version) { options = new(false, null, null, "", null, help, version); return true; }
+        if ((autoStart || startupAction is not null) &&
+            (show || standalone || demo || snapshot is not null || (autoStart && startupAction is not null)))
+        { error = "Use --autostart or --startup alone with optional directory arguments."; return false; }
         if (standalone && (show || render is not null || snapshot is not null))
         { error = "--window cannot be combined with --show, --render or --snapshot."; return false; }
         if (show && (render is not null || snapshot is not null)) { error = "--show requires an interactive launch."; return false; }
@@ -70,7 +85,8 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { error = "Invalid path. Supply a normal file or directory path, without device names or streams."; return false; }
-        options = new(demo, render, snapshot, home, settings, false, false) { ShowOnStartup = show, Standalone = standalone };
+        options = new(demo, render, snapshot, home, settings, false, false)
+        { ShowOnStartup = show, Standalone = standalone, AutoStart = autoStart, StartupAction = startupAction };
         return true;
     }
 

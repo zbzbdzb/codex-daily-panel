@@ -35,6 +35,8 @@ internal sealed class DailyController : IDisposable
     private readonly RefreshCoordinator _scheduler = new();
     private readonly PanelSettingsStore? _settingsStore;
     private readonly Forms.ToolStripMenuItem _pauseItem;
+    private LoginStartup? _startup;
+    private Forms.ToolStripMenuItem? _startupItem;
     private DailyPresentationState _state = new();
     private DailyStrings _strings;
     private PanelSettings _settings;
@@ -118,6 +120,49 @@ internal sealed class DailyController : IDisposable
         _tray.Text = _strings["Title"] + " · " + _strings["Waiting"];
         RequestRefresh(RefreshReason.Initial);
         _timer.Start();
+    }
+
+    internal void BindStartup(LoginStartup startup)
+    {
+        if (_demo || _window.Standalone || _startup is not null) return;
+        _startup = startup;
+        _startupItem = new Forms.ToolStripMenuItem { Name = "LoginStartup" };
+        _startupItem.Click += (_, _) => ToggleStartup();
+        _menu.Items.Insert(_menu.Items.Count - 2, _startupItem);
+        _menu.Opening += (_, _) => RefreshStartup();
+        _window.StartupToggleRequested += ToggleStartup;
+        RefreshStartup();
+        StyleMenu();
+    }
+
+    private void ToggleStartup()
+    {
+        if (_exiting || _startupItem is not { Enabled: true } || _startup is null) return;
+        var enabled = !_startupItem.Checked;
+        var result = _startup.SetEnabled(enabled);
+        var failed = result != (enabled ? StartupState.Enabled : StartupState.Disabled);
+        RefreshStartup(result, failed);
+        if (failed && !_window.IsVisible)
+            _tray.ShowBalloonTip(4000, _strings["Title"], _startupItem.ToolTipText ?? _strings["StartupFailedWrite"], Forms.ToolTipIcon.Warning);
+    }
+
+    private void RefreshStartup(StartupState? result = null, bool failed = false)
+    {
+        if (_startup is null || _startupItem is null) return;
+        var state = result ?? _startup.Read();
+        var hint = state switch
+        {
+            StartupState.Conflict => "StartupConflict",
+            StartupState.Unavailable => "StartupUnavailable",
+            _ when failed => "StartupFailedWrite",
+            StartupState.OtherInstallation => "StartupOther",
+            _ => "StartupHint"
+        };
+        _startupItem.Text = _strings["LoginStartup"];
+        _startupItem.ToolTipText = _strings[hint];
+        _startupItem.Checked = state == StartupState.Enabled;
+        _startupItem.Enabled = state is not (StartupState.Conflict or StartupState.Unavailable);
+        _window.SetStartupState(state, hint);
     }
 
     private void TogglePause()
@@ -256,6 +301,7 @@ internal sealed class DailyController : IDisposable
         var keys = new[] { "Open", "Copy", "Refresh", _scheduler.IsPaused ? "Resume" : "Pause", "Folder" };
         for (var i = 0; i < keys.Length; i++) _menu.Items[i].Text = _strings[keys[i]];
         _menu.Items[^1].Text = _strings["Exit"];
+        RefreshStartup();
         StyleMenu(); TryRefreshView();
     }
 
@@ -303,6 +349,7 @@ internal sealed class DailyController : IDisposable
     private void ShowPopup(TrayPopupAnchor? trayPress)
     {
         if (_exiting) return;
+        RefreshStartup();
         TryRefreshView();
         _openingPopup = true;
         try
@@ -408,6 +455,7 @@ internal sealed class DailyController : IDisposable
         _scheduler.Exit();
         SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
         _window.SettingsChanged -= ChangeSettings;
+        _window.StartupToggleRequested -= ToggleStartup;
         _window.PauseToggleRequested -= TogglePause;
         _window.RefreshRequested -= BeginRefresh;
         _window.FolderRequested -= OpenFolder;

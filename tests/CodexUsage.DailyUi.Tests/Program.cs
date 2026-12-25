@@ -30,6 +30,7 @@ internal static partial class Program
         }
         TestUsageMarks();
         TestPanelActions();
+        TestLoginStartup();
         Test("demo projects the same day and total as its synthetic history", window =>
         {
             var demo = CodexUsage.DailyPanel.Program.DemoSnapshot();

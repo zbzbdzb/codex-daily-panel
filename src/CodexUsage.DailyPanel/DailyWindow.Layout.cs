@@ -211,17 +211,44 @@ public sealed partial class DailyWindow
         return Section("Details", "StatisticsDetails", detail);
     }
 
+    private readonly CheckBox _loginStartup = new() { VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _startupHint = Label("", 12);
+    private readonly StackPanel _startupRow = new() { Visibility = Visibility.Collapsed };
+    private Expander _preferences = null!;
+    internal event Action? StartupToggleRequested;
+
+    internal void SetStartupState(StartupState state, string hint)
+    {
+        _startupRow.Visibility = Visibility.Visible;
+        _preferences.Header = _strings["TraySettings"];
+        AutomationProperties.SetName(_preferences, _strings["TraySettings"]);
+        _loginStartup.IsChecked = state == StartupState.Enabled;
+        _loginStartup.IsEnabled = state is not (StartupState.Conflict or StartupState.Unavailable);
+        _startupHint.Text = _strings[hint];
+        _startupHint.SetResourceReference(TextBlock.ForegroundProperty, hint == "StartupHint" ? "Panel.Secondary" : "Panel.Warning");
+        AutomationProperties.SetHelpText(_loginStartup, _startupHint.Text);
+    }
+
     private FrameworkElement BuildPreferences()
     {
         var preferences = new StackPanel();
         preferences.Children.Add(PreferenceRow("Theme", _themeChoice));
         preferences.Children.Add(PreferenceRow("Language", _languageChoice));
+        SetId(_loginStartup, "LoginStartup");
+        _loginStartup.Content = LocalLabel("LoginStartup", 13, true);
+        _loginStartup.Click += (_, _) => StartupToggleRequested?.Invoke();
+        _localized.Add(s => AutomationProperties.SetName(_loginStartup, s["LoginStartup"]));
+        _startupHint.Margin = new Thickness(20, 3, 0, 0);
+        _startupRow.Children.Add(SeparatorLine());
+        _startupRow.Children.Add(_loginStartup);
+        _startupRow.Children.Add(_startupHint);
+        preferences.Children.Add(_startupRow);
         if (Standalone) preferences.Children.Add(LocalLabel("TemporarySettings", 12));
         foreach (var value in Enum.GetValues<ThemePreference>()) _themeChoice.Items.Add(new ComboBoxItem { Tag = value });
         foreach (var value in Enum.GetValues<LanguagePreference>()) _languageChoice.Items.Add(new ComboBoxItem { Tag = value });
         SetId(_themeChoice, "ThemePreference");
         SetId(_languageChoice, "LanguagePreference");
-        return Section("Settings", "Preferences", preferences);
+        return _preferences = Section("Settings", "Preferences", preferences);
     }
 
     private Expander Section(string key, string id, UIElement content)

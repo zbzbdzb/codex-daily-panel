@@ -38,14 +38,22 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 
 标记仅存于当前进程内。另行运行 `--snapshot` 导出的是数值快照，不含窗口中的标记和差值。
 
+## 登录 Windows 后自动启动
+
+右键点击托盘图标，或展开面板底部的**设置 · 外观、语言与启动**，勾选**登录 Windows 后自动启动**。默认关闭。下次登录时仅显示托盘图标，同一数据目录已有实例时也不会唤起面板。取消勾选后，当前实例仍会运行到你手动退出。演示和独立窗口没有此开关。
+
+启动项保存在当前用户的启动文件夹（`shell:startup`）中，名称为 `CodexDaily.lnk`。快捷方式指向当前程序，参数包含 `--autostart`、当前日志目录及明确指定的设置目录。每个 Windows 账户只有一个由该开关管理的快捷方式。换目录或换版本时，请在新的托盘实例中勾选开关以更新指向。程序不会接管不属于它的同名文件。
+
+开关反映快捷方式的配置。如果登录后未启动，请确认解压目录仍可访问，并在 Windows 的“设置 → 应用 → 启动”中检查是否被系统禁用。
+
 ## 外观、语言与设置位置
 
-展开“外观与语言 / Appearance and language”。
+展开“设置 · 外观、语言与启动 / Settings · Appearance, language and startup”。独立窗口和演示中显示为“外观与语言 / Appearance and language”。
 
 - 主题：跟随系统 / System、浅色 / Light、深色 / Dark。默认跟随 Windows 的应用主题。
 - 语言：跟随系统 / System、简体中文、English。系统 UI 语言以 `zh` 开头时选择简体中文，其他语言选择 English。
 
-选择后应用于当前面板、托盘菜单和复制文字。设置只保存 schema 版本、主题、语言。不保存日志 home、暂停状态或统计数据，不读取 Codex 的私人外观配置。
+选择后应用于当前面板、托盘菜单和复制文字。`settings.json` 只保存 schema 版本、主题、语言。该文件不保存日志 home、暂停状态或统计数据。程序不读取 Codex 的私人外观配置。
 
 默认文件是 `%LOCALAPPDATA%\CodexDaily\settings.json`。传入 `--settings-dir <目录>` 后，程序只使用指定目录内的 `settings.json`。即使保存失败，也不会改用默认路径。保存先写临时文件，再在同一目录整体替换。
 
@@ -139,6 +147,8 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 | `--codex-home <目录>` | 明确选择日志 home，读取其中的 `sessions` 与 `archived_sessions` |
 | `--settings-dir <目录>` | 明确选择主题/语言设置目录 |
 | `--show` | 启动后直接显示面板，支持与 `--demo` 一起使用。不能和 `--snapshot` 或 `--render` 同时使用。 |
+| `--startup on`、`--startup off`、`--startup status` | 创建或更新、移除、查询当前用户的启动快捷方式，然后退出。可附加目录参数，不读取日志。 |
+| `--autostart` | 供登录快捷方式使用。仅启动托盘，若同一目录已有实例则直接退出。可附加目录参数，不能与其他操作组合。 |
 | `--window` | 独立窗口模式，支持 `--demo`。不能与 `--show`、`--snapshot` 或 `--render` 同时使用。 |
 | `--demo` | 使用合成演示数值，不读取真实日志。时间标签按当前时间生成 |
 | `--render <PNG路径>` | 隐含 demo，按所选设置渲染后退出。输出固定为 144 DPI，主题和语言按设置文件确定 |
@@ -177,7 +187,7 @@ snapshot 返回 0 不要求 `IsPartial=false`，也不证明真实账号完整�
 
 升级时先从应用菜单正常退出旧实例，把新包完整解压到新目录，再启动新 EXE。不要覆盖仍在运行的目录。只复制 EXE 或混用 Core、DailyCore、面板 DLL 会失去构建身份保证。默认偏好设置位于解压目录外，因此新目录仍会读取同一份主题/语言设置。使用不同 `--settings-dir` 可独立保存偏好。
 
-没有安装程序、后台服务或开机启动项。移除时先正常退出，再删除不再需要的解压目录。若也要清除偏好，另行处理 `%LOCALAPPDATA%\CodexDaily\settings.json` 或自己指定设置目录内的文件。删除程序目录不会自动清除外部偏好，日志 home 不属于卸载范围。自包含包内的 Microsoft .NET 许可随 `licenses` 目录保留。
+没有安装程序或后台服务。移除前请先取消勾选登录启动（或执行 `CodexDaily.exe --startup off`），再正常退出并删除不再需要的解压目录。若也要清除偏好，另行处理 `%LOCALAPPDATA%\CodexDaily\settings.json` 或自己指定设置目录内的文件。删除程序目录不会自动清除外部偏好或启动快捷方式，日志 home 不属于卸载范围。自包含包内的 Microsoft .NET 许可随 `licenses` 目录保留。
 
 ## 构建与验证
 

@@ -183,6 +183,24 @@ Test("standalone window keeps live root and cannot be combined with tray or expo
     Check(!DailyOptions.TryParse(["--window", "--snapshot", "out.json"], out _, out _), "Window allowed snapshot.");
     Check(!DailyOptions.TryParse(["--window", "--render", "out.png"], out _, out _), "Window allowed render.");
 });
+Test("Windows logon selects silent tray mode and rejects ambiguous flags", () =>
+{
+    Check(DailyOptions.TryParse(["--autostart", "--codex-home", root], out var startup, out _)
+        && startup is { AutoStart: true, ShowOnStartup: false, Standalone: false, Demo: false } && startup.Home == root,
+        "Windows logon must start a hidden tray.");
+    foreach (var action in new[] { "on", "off", "status" })
+        Check(DailyOptions.TryParse(["--startup", action], out var parsed, out _) && parsed?.StartupAction == action,
+            "Missing startup action " + action);
+    foreach (string[] invalid in new string[][] {
+        ["--autostart", "--show"], ["--window", "--autostart"], ["--autostart", "--demo"],
+        ["--autostart", "--snapshot", "a.json"], ["--startup", "off", "--autostart"],
+        ["--show", "--startup", "on"], ["--startup", "on", "--render", "aa.png"],
+        ["--startup", "off", "--demo"], ["--startup"], ["--startup", "toggle"],
+        ["--startup", "on", "--startup", "off"] })
+        Check(!DailyOptions.TryParse(invalid, out _, out _), "Accepted ambiguous logon request");
+    Check(DailyOptions.HelpText.Contains("--autostart") && DailyOptions.HelpText.Contains("--startup"),
+        "Missing help for startup settings.");
+});
 Test("show rejects non-interactive exports and keeps help informational", () =>
 {
     Check(!DailyOptions.TryParse(["--show", "--snapshot", "usage.json"], out _, out _), "Show allowed a snapshot.");
