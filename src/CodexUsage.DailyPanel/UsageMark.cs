@@ -14,7 +14,7 @@ internal sealed record UsageMark(DateOnly Day, DateTimeOffset UpdatedAt, long In
             DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(snapshot.UpdatedAt, zone).DateTime) != view.CurrentDay)
             return null;
 
-        return new(snapshot.Day, snapshot.UpdatedAt, input, output, snapshot.IsPartial);
+        return new(snapshot.Day, snapshot.UpdatedAt, input, output, DailyPresentationFormatting.TokenWarning(view));
     }
 
     internal bool CanFollow(UsageMark? start) =>

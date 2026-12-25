@@ -31,6 +31,7 @@ internal static class DailyTheme
             ("Panel.Total", dark ? "#1B2B44" : "#EEF4FE"), ("Panel.TotalLine", dark ? "#33496A" : "#D1DFF5"),
             ("Panel.Success", dark ? "#18382F" : "#E6F6EF"), ("Panel.Caution", dark ? "#3B2C17" : "#FFF1D9"),
             ("Panel.Track", dark ? "#3D4551" : "#D8E1EE"), ("Panel.ScrollThumb", dark ? "#616E81" : "#A9B7CA"),
+            ("Panel.PastDay", dark ? "#6687B2" : "#789ACC"),
             ("Panel.Hover", dark ? "#18D7E6FF" : "#10153E7E"), ("Panel.Pressed", dark ? "#30D7E6FF" : "#20153E7E")
         };
         foreach (var (key, hex) in colors)

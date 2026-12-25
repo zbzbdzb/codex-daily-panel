@@ -55,7 +55,7 @@ internal static class Program
                 File.WriteAllText(snapshot, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
                 return monitor.IsLoading ? 3 : 0;
             }
-            using var instance = demo ? null : SingleInstanceCoordinator.Acquire(home);
+            using var instance = demo || options.Standalone ? null : SingleInstanceCoordinator.Acquire(home);
             if (instance is { IsPrimary: false })
             {
                 if (instance.TryActivateFromLaunchAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult()) return 0;
@@ -66,7 +66,7 @@ internal static class Program
             var settingsResult = settingsStore.Load();
             strings = new DailyStrings(settingsResult.Settings.Language);
             var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var window = new DailyWindow();
+            var window = new DailyWindow(options.Standalone);
             window.Configure(settingsResult.Settings);
             application.MainWindow = window;
             if (render is not null)
@@ -88,7 +88,8 @@ internal static class Program
                 application.Shutdown();
                 return 0;
             }
-            using var controller = new DailyController(application, window, home, demo, settingsStore, settingsResult);
+            using var controller = new DailyController(application, window, home, demo,
+                options.Standalone ? null : settingsStore, settingsResult);
             application.DispatcherUnhandledException += (_, e) =>
             {
                 if (e.Exception is OutOfMemoryException) return;
@@ -132,10 +133,20 @@ internal static class Program
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AttachConsole(uint processId);
 
-    internal static DailySnapshot DemoSnapshot() => new(
-        DateOnly.FromDateTime(DateTime.Now), DateTimeOffset.Now,
-        120989545, 117878016, 639259, 353523,
-        18252, 18041, 35.02, 4, 38, 0, 4, false, "演示数据 · 不读取真实日志",
-        new WeeklyAllowance(27, DateTimeOffset.Now.AddDays(7), DateTimeOffset.Now.AddMinutes(-2)))
-        { TimedTurnCount = 36, ExcludedTimingTurnCount = 2, ExcludedWaitSeconds = 4800 };
+    internal static DailySnapshot DemoSnapshot()
+    {
+        var now = DateTimeOffset.Now;
+        var day = DateOnly.FromDateTime(now.DateTime);
+        var days = Enumerable.Range(-Math.Max(day.Day - 1, 6), Math.Max(day.Day, 7))
+            .Select(i => i == 0 ? new UsageDay(day, 120989545, 639259, 1102)
+                : i % 5 == 0 ? new UsageDay(day.AddDays(i), null, null, 0)
+                : new UsageDay(day.AddDays(i), 34500000 + i * i % 13 * 8300000, 412000 - i * 102, 720 - i)).ToArray();
+        return new(day, now, 120989545, 117878016, 639259, 353523,
+            18252, 18041, 35.02, 4, 38, 0, 4, false, "演示数据 · 不读取真实日志",
+            new WeeklyAllowance(27, now.AddDays(7), now.AddMinutes(-2)))
+        {
+            TimedTurnCount = 36, ExcludedTimingTurnCount = 2, ExcludedWaitSeconds = 4800,
+            RequestCount = 1102, ReconciledUsageTurnCount = 38, UsageTurnCount = 38, History = new(days, false)
+        };
+    }
 }

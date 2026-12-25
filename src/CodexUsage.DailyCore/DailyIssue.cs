@@ -16,6 +16,10 @@ public sealed record DailyIssue(string Code)
     {
         Parameters = new ReadOnlyDictionary<string, string>(parameters.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal))
     };
+
+    public static DailyIssue AbortTiming(string code) => With(code, ("scope", "abort_timing"));
+    public bool IsAbortTiming() => Code is DailyIssueCodes.SourceUnreadable or DailyIssueCodes.SourcePartial
+        && Parameters.TryGetValue("scope", out var scope) && scope == "abort_timing";
 }
 
 public static class DailyIssueCodes

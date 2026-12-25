@@ -30,6 +30,96 @@ internal static partial class Program
         }
         TestUsageMarks();
         TestPanelActions();
+        Test("demo projects the same day and total as its synthetic history", window =>
+        {
+            var demo = CodexUsage.DailyPanel.Program.DemoSnapshot();
+            var history = demo.History;
+            Require(history is { Days.Count: >= 7 } && history.Days[^1].Day == demo.Day
+                && history.Days[^1].Total == demo.InputTokens + demo.OutputTokens, "Demo day or history mismatch");
+            window.Update(demo, demo: true);
+            Require(ById<Border>(window, "UsageTrends").IsVisible, "Demo trends missing");
+        });
+        Test("standalone live window stays visible without tray and closes once", window =>
+        {
+            int shutdowns = 0, reads = 0;
+            using var controller = new DailyController(Application.Current, window, Path.GetTempPath(), false, null, null,
+                readSnapshot: _ => { reads++; return System.Threading.Tasks.Task.FromResult(Fixture()); },
+                shutdown: () => shutdowns++);
+            controller.Start();
+            PumpUntil(() => reads == 1, "Independent window did not start its first read");
+            Require(reads == 1 && window.IsVisible && window.ShowInTaskbar && !window.Topmost
+                && !GetControllerTray(controller).Visible, "Standalone panel is not independent");
+            typeof(Window).GetMethod("OnDeactivated", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(window, [EventArgs.Empty]);
+            Require(window.IsVisible, "Standalone window hid on focus change");
+            window.Close();
+            PumpUntil(() => shutdowns != 0, "Window close did not complete");
+            Require(!window.IsVisible && shutdowns == 1, "Close should shut down the window once");
+        }, new DailyWindow(standalone: true));
+        Test("only token risks remain expanded when all usage turns match", window =>
+        {
+            Configure(window, "Dark", "ZhCN");
+            var matched = Fixture() with
+            {
+                IsPartial = true, RequestCount = 300, UsageTurnCount = 13, ReconciledUsageTurnCount = 13,
+                Issues = [DailyIssue.AbortTiming(DailyIssueCodes.SourcePartial), DailyIssue.AbortTiming(DailyIssueCodes.SourceUnreadable),
+                    new(DailyIssueCodes.LegacyCoverageUnknown), new(DailyIssueCodes.DurationMismatch)]
+            };
+            window.SetState(new() { Snapshot = matched }, Now, Zone);
+            Require(ById<TextBlock>(window, "DataQuality").Text == "回合已对账", "Mistaken token quality warning");
+            Require(ById<TextBlock>(window, "DataIssues").Visibility == Visibility.Collapsed
+                && ById<TextBlock>(window, "UsageHint").Visibility == Visibility.Collapsed, "Advisories left expanded");
+            var logs = ById<Expander>(window, "LogDiagnostics");
+            Require(!logs.IsExpanded && logs.Visibility == Visibility.Visible && logs.Header.ToString()!.Contains("旧快照"),
+                "Missing scope hint or diagnostics are expanded initially");
+            logs.IsExpanded = true;
+            window.UpdateLayout();
+            var details = ById<TextBlock>(window, "LogDetailText");
+            Require(details.Text.Contains("中止") && details.Text.Contains("旧格式快照") && !details.Text.Contains("部分日志不可读取"),
+                "Missing timing classification or old-format caveat");
+            Configure(window, "Light", "EnUS");
+            Require(logs.IsExpanded && details.Text.Contains("aborted") && window.CopyText.Contains("Turns matched"),
+                "Details should stay available after switching languages");
+            window.SetState(new() { Snapshot = matched with { Issues = [new(DailyIssueCodes.TurnTokenMismatch),
+                new(DailyIssueCodes.DurationMismatch)] } }, Now, Zone);
+            Require(ById<TextBlock>(window, "DataQuality").Text == "Partial"
+                && ById<TextBlock>(window, "DataIssues").Visibility == Visibility.Visible,
+                "A real mismatch must remain visible");
+        });
+        Test("seven selectable dates, unknown vs zero, month detail, refresh and rollover", window =>
+        {
+            Configure(window, "Dark", "ZhCN");
+            var value = Fixture();
+            var days = Enumerable.Range(-6, 7).Select(i => new UsageDay(value.Day.AddDays(i), null, null, 0)).ToArray();
+            days[4] = new(value.Day.AddDays(-2), 0, 0, 1);
+            days[5] = new(value.Day.AddDays(-1), 180, 20, 2);
+            days[6] = new(value.Day, 100, 40, 1);
+            value = value with { History = new UsageHistory(days, false) };
+            window.SetState(new() { Snapshot = value }, Now, Zone);
+            window.UpdateLayout();
+            var pane = ById<Border>(window, "UsageTrends");
+            Require(pane.IsVisible && ById<TextBlock>(pane, "WeekTokens").Text == "340"
+                && ById<TextBlock>(pane, "MonthTokens").Text == "340", "Week or month totals not displayed");
+            Require(ById<TextBlock>(pane, "DayComparison").Text.Contains("−30%"), "Yesterday comparison missing");
+            var dayButtons = Descendants(pane).OfType<Button>().Where(x => AutomationProperties.GetAutomationId(x).StartsWith("UsageDay")).ToArray();
+            Require(dayButtons.Length == 7 && AutomationProperties.GetName(dayButtons[0]).Contains("无记录")
+                && AutomationProperties.GetName(dayButtons[4]).Contains("0 Token"), "Missing days and zero must differ");
+            dayButtons[5].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.SetState(new() { Snapshot = value }, Now.AddMinutes(1), Zone);
+            Require(ById<TextBlock>(pane, "SelectedUsage").Text.Contains("200 Token"), "Date selection lost on refresh");
+            var month = ById<Expander>(pane, "MonthDetails");
+            Require(!month.IsExpanded && month.Header.ToString()!.Contains("3 天"), "Month count or initial state invalid");
+            month.IsExpanded = true;
+            window.UpdateLayout();
+            Require(ById<TextBlock>(pane, "MonthBreakdown").Text.Contains("10/22"), "Month detail missing recorded day");
+            Configure(window, "Light", "EnUS");
+            Require(ById<TextBlock>(pane, "DayComparison").Text.Contains("Yesterday"), "Trend not localized");
+            window.SetState(new() { Snapshot = value with { History = new UsageHistory(days, true) } }, Now, Zone);
+            Require(!ById<TextBlock>(pane, "DayComparison").Text.Contains("%")
+                && ById<TextBlock>(pane, "HistoryWarning").Visibility == Visibility.Visible, "Damaged history needs a subtotal label");
+            window.SetState(new() { Snapshot = value }, Now.AddDays(1), Zone);
+            Require(pane.Visibility == Visibility.Collapsed, "Old history labeled as current");
+        });
         Test("reading does not hide partial quality", window =>
         {
             Configure(window, "Light", "EnUS");

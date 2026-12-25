@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -16,6 +17,8 @@ namespace CodexUsage.DailyPanel;
 public sealed partial class DailyWindow : Window
 {
     private readonly List<Action<DailyStrings>> _localized = new();
+    private readonly TextBlock _logDetails = Label("", 12);
+    private Expander _diagnostics = null!;
     private readonly TextBlock _quality = Label("", 12), _activity = Label("", 12), _day = Label("", 14), _zone = Label("", 12);
     private readonly TextBlock _total = Label("—", 32, true), _input = Label("—", 22, true), _output = Label("—", 22, true);
     private readonly TextBlock _totalExact = Label("", 12), _inputExact = Label("", 12), _outputExact = Label("", 12);
@@ -57,10 +60,13 @@ public sealed partial class DailyWindow : Window
     public string CopyText => FormatCopy(_state.Project(_now, _zoneInfo));
     public PanelSettings Settings => _settings;
 
-    public DailyWindow() : this(() => DateTimeOffset.Now, Clipboard.SetText) { }
+    internal bool Standalone { get; }
+    public DailyWindow() : this(false) { }
+    internal DailyWindow(bool standalone) : this(() => DateTimeOffset.Now, Clipboard.SetText, standalone) { }
 
-    internal DailyWindow(Func<DateTimeOffset> getCurrentTime, Action<string> writeClipboard)
+    internal DailyWindow(Func<DateTimeOffset> getCurrentTime, Action<string> writeClipboard, bool standalone = false)
     {
+        Standalone = standalone;
         _getCurrentTime = getCurrentTime;
         _writeClipboard = writeClipboard;
         Width = 460; Height = 640; MinWidth = 300; MinHeight = 280;
@@ -68,6 +74,15 @@ public sealed partial class DailyWindow : Window
         Background = Brushes.Transparent; FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI"); FontSize = 14;
         UseLayoutRounding = true; SnapsToDevicePixels = true; ShowInTaskbar = false; Topmost = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
+        if (standalone)
+        {
+            ShowInTaskbar = true;
+            Topmost = false;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            var work = SystemParameters.WorkArea;
+            Width = Math.Clamp(work.Width - 16, MinWidth, 460);
+            Height = Math.Clamp(work.Height - 16, MinHeight, 900);
+        }
         SetResourceReference(ForegroundProperty, "Panel.Text");
         DailyTheme.Apply(this, _settings.Theme);
         var pauseIcons = new Grid();
@@ -135,6 +150,7 @@ public sealed partial class DailyWindow : Window
         _requestCoverage.Text = DailyPresentationFormatting.RequestCoverage(value, _strings);
         _requestCoverage.Visibility = _requestCoverage.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RenderUsageChange(view);
+        RenderTrends(view);
         Tokens(_input, _inputExact, value?.InputTokens); Tokens(_output, _outputExact, value?.OutputTokens);
         _tps.Text = DailyFormatting.Tps(value?.AverageTps); _processing.Text = DailyFormatting.Duration(value?.ProcessingSeconds);
         _tpsUnit.Visibility = _tps.Text == "—" ? Visibility.Collapsed : Visibility.Visible;
@@ -151,8 +167,15 @@ public sealed partial class DailyWindow : Window
             ? _strings.Format("CoverageUnavailable", _strings["Unavailable"])
             : _strings.Format("Coverage", value.TimedTurnCount, value.ExcludedTimingTurnCount);
         RenderWeekly(view);
-        _note.Text = DailyPresentationFormatting.Reasons(view, _strings); _note.Visibility = _note.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _note.Text = DailyPresentationFormatting.Reasons(view, _strings, details: false);
+        _note.Visibility = _note.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         _note.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Warning");
+        _logDetails.Text = DailyPresentationFormatting.Reasons(view, _strings, details: true);
+        _diagnostics.Visibility = _logDetails.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var label = _strings[view.Issues.Any(i => i.Code == DailyIssueCodes.LegacyCoverageUnknown)
+            && !DailyPresentationFormatting.TokenWarning(view) ? "LogLegacy" : "LogDetails"];
+        _diagnostics.Header = label;
+        AutomationProperties.SetName(_diagnostics, label);
         _updated.Text = value is null ? _strings["NotUpdated"] : _strings.Format("Updated", DailyPresentationFormatting.Stamp(value.UpdatedAt, _zoneInfo));
         return view;
     }
@@ -193,7 +216,7 @@ public sealed partial class DailyWindow : Window
         _copyButton.ToolTip = _strings["CopyAccessible"] + " (Ctrl+C)";
         _pauseButton.IsEnabled = _refreshButton.IsEnabled = _copyButton.IsEnabled = !_state.IsExiting;
 
-        var warning = view.IsStale || _state.RefreshFailed || view.Snapshot?.IsPartial == true;
+        var warning = view.IsStale || _state.RefreshFailed || DailyPresentationFormatting.TokenWarning(view);
         var known = view.Snapshot?.InputTokens is not null || view.Snapshot?.OutputTokens is not null;
         _quality.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Panel.Warning" : known ? "Panel.Good" : "Panel.Secondary");
         ((Border)_quality.Parent).SetResourceReference(Border.BackgroundProperty,
@@ -201,7 +224,7 @@ public sealed partial class DailyWindow : Window
         _hint.Text = (_state.RefreshFailed || view.IsStale) ? _strings["RetryHint"]
             : !known && _state.IsBusy ? _strings["LoadingHint"]
             : !known ? _strings["NoLogsHint"]
-            : view.Snapshot?.IsPartial == true ? _strings["PartialHint"]
+            : warning ? _strings["PartialHint"]
             : paused ? _strings["PauseHint"] : "";
         _hint.Visibility = _hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         _hint.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Panel.Warning" : "Panel.Secondary");

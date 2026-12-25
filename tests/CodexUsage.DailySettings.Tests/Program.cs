@@ -174,6 +174,15 @@ Test("show opens an interactive panel using the selected home and preferences", 
     Check(DailyOptions.TryParse([], out var tray, out _) && !tray!.ShowOnStartup, "Ordinary launch must start in the tray.");
     Check(DailyOptions.HelpText.Contains("--show", StringComparison.Ordinal), "Direct launch is missing from help.");
 });
+Test("standalone window keeps live root and cannot be combined with tray or export modes", () =>
+{
+    Check(DailyOptions.TryParse(["--window", "--codex-home", root], out var window, out _)
+        && window is { Standalone: true, ShowOnStartup: false, Demo: false } && window.Home == root, "Standalone launch rejected or changed home.");
+    Check(DailyOptions.HelpText.Contains("--window", StringComparison.Ordinal), "Window mode missing from help.");
+    Check(!DailyOptions.TryParse(["--window", "--show"], out _, out _), "Two launch modes accepted.");
+    Check(!DailyOptions.TryParse(["--window", "--snapshot", "out.json"], out _, out _), "Window allowed snapshot.");
+    Check(!DailyOptions.TryParse(["--window", "--render", "out.png"], out _, out _), "Window allowed render.");
+});
 Test("show rejects non-interactive exports and keeps help informational", () =>
 {
     Check(!DailyOptions.TryParse(["--show", "--snapshot", "usage.json"], out _, out _), "Show allowed a snapshot.");

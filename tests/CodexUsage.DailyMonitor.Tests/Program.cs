@@ -2,6 +2,8 @@ using System.Text;
 using System.Text.Json;
 using CodexUsage.DailyPanel;
 
+if (args is ["--history"]) { await UsageHistoryTests.RunAsync(); return; }
+if (args.Length == 0) await UsageHistoryTests.RunAsync();
 if (args is ["--observed-evidence", var group]) { await ObservedEvidenceTests.RunAsync(group); return; }
 if (args is ["--monitor-disposal"]) { await MonitorDisposalTests.RunAsync(); return; }
 if (args is ["--discovery"]) { await DiscoveryCancellationTests.RunAsync(); return; }

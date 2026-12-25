@@ -88,7 +88,7 @@ internal sealed class DailyController : IDisposable
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(_strings["Exit"], null, async (_, _) => await ExitAsync());
         // Explorer can retain the initial tooltip as part of the accessible name.
-        _tray = new Forms.NotifyIcon { Icon = _icon, Text = "CodexDaily", ContextMenuStrip = _menu, Visible = true };
+        _tray = new Forms.NotifyIcon { Icon = _icon, Text = "CodexDaily", ContextMenuStrip = _menu, Visible = !window.Standalone };
         _tray.MouseDown += (_, e) =>
         {
             if (e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right)
@@ -105,7 +105,7 @@ internal sealed class DailyController : IDisposable
         _window.FolderRequested += OpenFolder;
         _window.ExitRequested += async () => await ExitAsync();
         _window.Closing += HideOnClose;
-        _window.Deactivated += (_, _) => HideWhenDeactivated();
+        if (!window.Standalone) _window.Deactivated += (_, _) => HideWhenDeactivated();
         _window.SettingsChanged += ChangeSettings;
         SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
         StyleMenu();
@@ -113,7 +113,8 @@ internal sealed class DailyController : IDisposable
 
     public void Start()
     {
-        _window.Hide();
+        if (_window.Standalone) _window.Show();
+        else _window.Hide();
         _tray.Text = _strings["Title"] + " · " + _strings["Waiting"];
         RequestRefresh(RefreshReason.Initial);
         _timer.Start();
@@ -367,7 +368,14 @@ internal sealed class DailyController : IDisposable
         { _tray.ShowBalloonTip(1500, _strings["Title"], _strings["FolderFailed"], Forms.ToolTipIcon.Info); }
     }
 
-    private void HideOnClose(object? sender, CancelEventArgs e) { if (!_exiting) { e.Cancel = true; _window.Hide(); } }
+    private void HideOnClose(object? sender, CancelEventArgs e)
+    {
+        if (_exiting) return;
+        e.Cancel = true;
+        if (!_window.Standalone) _window.Hide();
+        // Return from Closing before requesting Close again, even when idle.
+        else _window.Dispatcher.BeginInvoke(new Action(async () => await ExitAsync()));
+    }
 
     private async Task ExitAsync()
     {

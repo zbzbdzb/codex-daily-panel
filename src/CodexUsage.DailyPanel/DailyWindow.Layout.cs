@@ -23,6 +23,7 @@ public sealed partial class DailyWindow
         _hint.Margin = new Thickness(2, 0, 2, 10);
         body.Children.Add(_hint);
         body.Children.Add(BuildUsageCard());
+        body.Children.Add(BuildTrends());
 
         SetId(_tps, "AverageTps");
         SetId(_processing, "ProcessingTime");
@@ -37,6 +38,10 @@ public sealed partial class DailyWindow
         _note.Margin = new Thickness(8, 0, 8, 8);
         SetId(_note, "DataIssues");
         body.Children.Add(_note);
+        SetId(_logDetails, "LogDetailText");
+        _logDetails.LineHeight = 20;
+        _diagnostics = Section("LogDetails", "LogDiagnostics", _logDetails);
+        body.Children.Add(_diagnostics);
         body.Children.Add(BuildDetails());
         body.Children.Add(BuildPreferences());
 
@@ -71,7 +76,12 @@ public sealed partial class DailyWindow
     {
         var header = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
         var top = new DockPanel();
-        var close = ActionButton(PanelIcons.Glyph(PanelIcons.Close, 20), "Hide", "HidePanel");
+        if (Standalone)
+            header.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed) DragMove();
+            };
+        var close = ActionButton(PanelIcons.Glyph(PanelIcons.Close, 20), Standalone ? "CloseWindow" : "Hide", "HidePanel");
         close.SetResourceReference(StyleProperty, "Panel.TextAction");
         close.SetResourceReference(ForegroundProperty, "Panel.Secondary");
         close.Padding = new Thickness(0);
@@ -206,6 +216,7 @@ public sealed partial class DailyWindow
         var preferences = new StackPanel();
         preferences.Children.Add(PreferenceRow("Theme", _themeChoice));
         preferences.Children.Add(PreferenceRow("Language", _languageChoice));
+        if (Standalone) preferences.Children.Add(LocalLabel("TemporarySettings", 12));
         foreach (var value in Enum.GetValues<ThemePreference>()) _themeChoice.Items.Add(new ComboBoxItem { Tag = value });
         foreach (var value in Enum.GetValues<LanguagePreference>()) _languageChoice.Items.Add(new ComboBoxItem { Tag = value });
         SetId(_themeChoice, "ThemePreference");

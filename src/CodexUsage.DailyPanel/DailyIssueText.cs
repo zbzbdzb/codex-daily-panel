@@ -7,6 +7,7 @@ internal static class DailyIssueText
 {
     internal static string Format(DailyIssue issue, DailyStrings text)
     {
+        if (issue.IsAbortTiming()) return text["AbortTiming"];
         if (issue.Code.StartsWith("settings.", System.StringComparison.Ordinal)) return text["SettingsProblem"];
         if (!Messages.TryGetValue(issue.Code, out var message)) return text.Format("UnknownIssue", issue.Code);
         var value = text.Language == LanguagePreference.ZhCN ? message.Zh : message.En;

@@ -28,10 +28,12 @@ internal sealed class DailyToolTimingParser(string sourceKey)
         DateTimeOffset Timestamp, DateTimeOffset Start, bool Overflow, string? DeclaredTurn = null)
         : StatsEvent(SessionKey, Timestamp);
 
+    internal enum AbortProblem { None, MissingTurn, Malformed }
+
     public IReadOnlyList<StatsEvent> Parse(string line, IReadOnlyList<StatsEvent> statistics,
-        string abortSessionKey, out bool malformedAbort)
+        string abortSessionKey, out AbortProblem problem)
     {
-        malformedAbort = false;
+        problem = AbortProblem.None;
         try
         {
             using var document = JsonDocument.Parse(line.TrimStart('\uFEFF'), new JsonDocumentOptions { MaxDepth = 64 });
@@ -60,7 +62,7 @@ internal sealed class DailyToolTimingParser(string sourceKey)
             if ((abort && outer is null) || !Unique(root) || !Unique(payload)
                 || !HasSupportedVersion(root) || !HasSupportedVersion(payload))
             {
-                malformedAbort = abort;
+                if (abort) problem = AbortProblem.Malformed;
                 _lifecycleUncertain |= abort || outer == "event_msg";
                 // Ambiguous envelope/schema can conceal ownership outside the current active turn.
                 return SessionUnavailable(Time(root));
@@ -71,7 +73,7 @@ internal sealed class DailyToolTimingParser(string sourceKey)
                 string? turn = Hash(payload, "turn_id", "turn");
                 if (turn is null || time == DateTimeOffset.MinValue)
                 {
-                    malformedAbort = abort;
+                    if (abort) problem = time == DateTimeOffset.MinValue ? AbortProblem.Malformed : AbortProblem.MissingTurn;
                     _lifecycleUncertain = true;
                     // A lifecycle row without identity/time may refer to any turn in this session.
                     return SessionUnavailable(time);

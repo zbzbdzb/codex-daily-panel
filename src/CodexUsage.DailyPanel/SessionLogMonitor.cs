@@ -20,6 +20,8 @@ public sealed class SessionLogMonitor : IDisposable
     private readonly TimeZoneInfo _zone;
     private readonly Func<DirectoryInfo, IEnumerable<FileSystemInfo>> _enumerateDirectory;
     private readonly Dictionary<string, Source> _sources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HistorySources _history = new();
+    private bool _includeHistory;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DateOnly? _day;
     private DateTimeOffset _refreshAt;
@@ -86,6 +88,11 @@ public sealed class SessionLogMonitor : IDisposable
             var idle = _idle;
             _idle = null; // Never reuse a reading after an interrupted scan.
             bool unchanged = idle is not null && _day == day && now >= _refreshAt && now < idle.Until;
+            if (drainBacklog && !_includeHistory)
+            {
+                _includeHistory = true;
+                unchanged = false;
+            }
             _refreshAt = now;
             // Allow one full live generation to roll over, including its event
             // digests, guard, scope and shared timing history. Further churn
@@ -127,13 +134,11 @@ public sealed class SessionLogMonitor : IDisposable
                 _lostBadStatistics = _lostOversizedLine = _lostReadFailed = false;
                 _day = day;
             }
-            var localStart = day.ToDateTime(TimeOnly.MinValue);
-            // Some zones skip midnight. Advance to the first existing local minute;
-            // for an ambiguous midnight choose its earliest UTC occurrence.
-            while (_zone.IsInvalidTime(localStart)) localStart = localStart.AddMinutes(1);
-            var startOffset = _zone.IsAmbiguousTime(localStart) ? _zone.GetAmbiguousTimeOffsets(localStart).Max() : _zone.GetUtcOffset(localStart);
-            var midnight = new DateTimeOffset(localStart, startOffset).UtcDateTime;
-            var paths = Discover(midnight, cancellationToken, out var discoveryPartial, out var directoryFound);
+            var midnight = DailyAggregator.DayBoundary(day, _zone).UtcDateTime;
+            var historyStart = _includeHistory ? DailyAggregator.DayBoundary(UsageHistory.Start(day), _zone).UtcDateTime : midnight;
+            var older = new List<string>();
+            var paths = Discover(midnight, historyStart, older, cancellationToken, out var discoveryPartial, out var directoryFound);
+            if (_includeHistory && await _history.UpdateAsync(older, cancellationToken).ConfigureAwait(false)) unchanged = false;
             cancellationToken.ThrowIfCancellationRequested();
             var retained = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var removed = _sources.Keys.Where(path => !retained.Contains(path)).ToArray();
@@ -213,7 +218,7 @@ public sealed class SessionLogMonitor : IDisposable
             // Every file must pass the usual discovery, identity and boundary
             // probes. A reset to zero bytes and a lock both invalidate the total.
             if (unchanged && _sources.Values.All(s => s.VerifiedThisRefresh && !s.HasMore && !s.PendingLine
-                && !s.ReadFailed && !s.UncertainTail && !s.BadStatistics && s.Reader.HasStablePrefix))
+                && !s.ReadFailed && !s.UncertainTail && !s.TokenDamage && s.Reader.HasStablePrefix))
             {
                 foreach (var source in _sources.Values) source.RememberVerifiedSample();
                 _idle = idle;
@@ -230,12 +235,20 @@ public sealed class SessionLogMonitor : IDisposable
             var metadataTimingGaps = view is null ? [] : MetadataTimingGaps(view, verified);
             var coverageLost = _unprovableCoverage || _metadataConflictHistoryOverflow || activeLosses.Length > 0 || metadataTimingGaps.Length > 0;
             var partial = coverageLost || discoveryPartial || IsLoading || _sources.Values.Any(source => source.BadStatistics || source.ReadFailed || source.UncertainTail || source.PendingLine);
+            // Keep the legacy partial flag and codes. Only narrow their scope when
+            // *all* source failures are valid, dated aborts with no turn identity.
+            var onlyTiming = partial && !coverageLost && !discoveryPartial && !IsLoading && !_lostBadStatistics && !_lostReadFailed
+                && _sources.Values.Any(s => s.HasUnidentifiedAbort)
+                && _sources.Values.All(s => !s.TokenDamage && !s.ReadFailed && !s.UncertainTail && !s.PendingLine);
             var events = _sources.Values.SelectMany(source => source.SummaryEvents(now))
                 .Concat(ChildEvidence()).Concat(view is null ? [] : MissingTiming(view, activeLosses, verified, metadataTimingGaps, now))
                 .Concat(verified is null ? [] : UnverifiedTiming(skippedSources, verified, now));
-            var snapshot = DailyAggregator.Summarize(events, day, _zone, now, partial,
-                requestOrigins: RequestOrigins(), startHistory: StartHistory(), closureHistory: ClosureHistory(), closureFacts: ClosureFacts(),
-                requestConflicts: RequestConflicts()) with { SourceCount = _sources.Count };
+            var origins = RequestOrigins();
+            _history.Reconcile(_sources.Values.SelectMany(source => source.Events), origins);
+            var snapshot = DailyAggregator.Summarize(events.Concat(_history.Events), day, _zone, now, partial,
+                requestOrigins: origins, startHistory: StartHistory(), closureHistory: ClosureHistory(), closureFacts: ClosureFacts(),
+                requestConflicts: RequestConflicts(), includeHistory: _includeHistory,
+                historyGaps: _history.Incomplete || (partial && !onlyTiming)) with { SourceCount = _sources.Count };
             var reasons = new List<string>();
             var diagnostics = new List<DailyIssue>();
             void Reason(string compatibilityReason, DailyIssue issue)
@@ -250,24 +263,26 @@ public sealed class SessionLogMonitor : IDisposable
                     DailyIssue.With(DailyIssueCodes.SourceOversized, ("limitMiB", "4")));
             if (_lostBadStatistics || _lostReadFailed || discoveryPartial || _sources.Values.Any(source => source.ReadFailed || source.UncertainTail || source.BadStatistics)
                 || activeLosses.Any(loss => !loss.PositiveResolved && (loss.BadStatistics || loss.ReadFailed)))
-                Reason("部分日志不可读取或格式不完整；当前为可读取范围", new(DailyIssueCodes.SourceUnreadable));
+                Reason("部分日志不可读取或格式不完整；当前为可读取范围", onlyTiming
+                    ? DailyIssue.AbortTiming(DailyIssueCodes.SourceUnreadable) : new(DailyIssueCodes.SourceUnreadable));
             if (coverageLost) Reason("日志截断、替换或删除后，当日覆盖无法确认；仅显示当前可核验小计", new(DailyIssueCodes.CoverageLost));
             reasons.Add(snapshot.Status);
-            diagnostics.AddRange(snapshot.Issues);
+            diagnostics.AddRange(snapshot.Issues.Select(issue => onlyTiming && issue.Code == DailyIssueCodes.SourcePartial
+                ? DailyIssue.AbortTiming(issue.Code) : issue));
             foreach (var source in _sources.Values) source.RememberVerifiedSample();
             var reading = snapshot with
             {
                 Status = string.Join("；", reasons),
                 Issues = diagnostics.AsReadOnly()
             };
-            if (!partial && _sources.Count > 0 && _observedMetadataConflicts.Count == 0
+            if ((!partial || onlyTiming) && _sources.Count > 0 && _observedMetadataConflicts.Count == 0
                 && _sources.Values.All(s => s.RewoundEvidenceCount == 0 && !s.HasUnretainedRewoundWait))
             {
                 // Dormant facts about other sessions cannot influence a stable
                 // reading. Reconcile overlapping recovery proofs on every poll.
                 var sessions = view?.Rows.Select(row => row.SessionKey).ToHashSet(StringComparer.Ordinal);
                 if (sessions is null || !Guards().Any(guard => sessions.Contains(guard.Session)))
-                    _idle = new(reading, DailyAggregator.NextChange(_sources.Values.SelectMany(s => s.Events), now));
+                    _idle = new(reading, DailyAggregator.NextChange(_sources.Values.SelectMany(s => s.Events).Concat(_history.Events), now));
             }
             return reading;
         }
@@ -859,7 +874,7 @@ public sealed class SessionLogMonitor : IDisposable
             new DailyTimingUnavailableEvent(x.Session, null, x.Wait.Start) { ObservedToolWait = x.Wait }));
     }
 
-    private List<string> Discover(DateTime midnightUtc, CancellationToken cancellationToken,
+    private List<string> Discover(DateTime midnightUtc, DateTime historyStart, List<string> older, CancellationToken cancellationToken,
         out bool partial, out bool found)
     {
         partial = false;
@@ -873,7 +888,7 @@ public sealed class SessionLogMonitor : IDisposable
             found = true;
             try
             {
-                if (DiscoverUnderRoot(root, midnightUtc, paths, cancellationToken)) partial = true;
+                if (DiscoverUnderRoot(root, midnightUtc, historyStart, older, paths, cancellationToken)) partial = true;
             }
             catch (IOException) { partial = true; }
             catch (UnauthorizedAccessException) { partial = true; }
@@ -889,7 +904,7 @@ public sealed class SessionLogMonitor : IDisposable
 
     // Budget the work per refresh, not the number of eligible files. An archived
     // log can contain either a mirror or the only copy of a current request.
-    private bool DiscoverUnderRoot(string root, DateTime midnightUtc, List<string> paths,
+    private bool DiscoverUnderRoot(string root, DateTime midnightUtc, DateTime historyStart, List<string> older, List<string> paths,
         CancellationToken cancellationToken)
     {
         var rootDirectory = new DirectoryInfo(root);
@@ -932,7 +947,11 @@ public sealed class SessionLogMonitor : IDisposable
                     var path = entry.FullName;
                     // A conversation can resume in an old date folder. Select by file timestamp.
                     var info = new FileInfo(path);
-                    if (info.LastWriteTimeUtc < midnightUtc && !_sources.ContainsKey(path)) continue;
+                    if (info.LastWriteTimeUtc < midnightUtc && !_sources.ContainsKey(path))
+                    {
+                        if (info.LastWriteTimeUtc >= historyStart) older.Add(path);
+                        continue;
+                    }
                     paths.Add(path);
                 }
             }
@@ -947,6 +966,7 @@ public sealed class SessionLogMonitor : IDisposable
 
     private void ClearSources()
     {
+        _history.Dispose();
         foreach (var source in _sources.Values) source.Dispose();
         _sources.Clear();
         _unreadableGuards.Clear();
@@ -995,7 +1015,9 @@ public sealed class SessionLogMonitor : IDisposable
         public bool PendingLine { get; set; }
         public bool ReadFailed { get; set; }
         public bool UncertainTail { get; set; }
-        public bool BadStatistics { get; set; }
+        public bool BadStatistics => TokenDamage || HasUnidentifiedAbort;
+        public bool TokenDamage { get; private set; }
+        public bool HasUnidentifiedAbort { get; private set; }
         public bool OversizedLine { get; set; }
         public bool TimingUnavailable { get; set; }
         public bool UnassociatedTiming => _unassociatedTiming;
@@ -1019,7 +1041,7 @@ public sealed class SessionLogMonitor : IDisposable
                 _context = new SourceContext(_key);
                 _timing = new DailyToolTimingParser(_key);
                 _unassociatedTiming = false;
-                BadStatistics = false;
+                TokenDamage = HasUnidentifiedAbort = false;
                 OversizedLine = false;
                 TimingUnavailable = false;
                 ReadFailed = false;
@@ -1091,7 +1113,7 @@ public sealed class SessionLogMonitor : IDisposable
             ReadFailed = result.Missing || result.AccessDenied;
             if (ReadFailed) UncertainTail = true;
             else if (!result.HasMore && !result.WaitingForCompleteLine && Reader.Coverage.Stable) UncertainTail = false;
-            BadStatistics |= result.InvalidUtf8 || result.OversizedLine;
+            TokenDamage |= result.InvalidUtf8 || result.OversizedLine;
             OversizedLine |= result.OversizedLine;
             TimingUnavailable |= result.TimingUnavailable;
         }
@@ -1099,13 +1121,14 @@ public sealed class SessionLogMonitor : IDisposable
         public void AddLine(string line)
         {
             var parsed = _parser.Parse(line, _context);
-            var timing = _timing.Parse(line, parsed.Events, _context.SessionKey, out var malformedAbort);
-            BadStatistics |= parsed.Malformed || parsed.Unsupported || malformedAbort;
+            var timing = _timing.Parse(line, parsed.Events, _context.SessionKey, out var problem);
+            TokenDamage |= parsed.Malformed || parsed.Unsupported || problem == DailyToolTimingParser.AbortProblem.Malformed;
+            HasUnidentifiedAbort |= problem == DailyToolTimingParser.AbortProblem.MissingTurn;
             if (timing.Any(e => e.SessionKey == _key && e is (DailyTimingUnavailableEvent
                 or DailyToolTimingParser.InferredTool { TurnKey: null }))) _unassociatedTiming = true;
             foreach (var item in parsed.Events.Concat(timing))
             {
-                if (item.Timestamp == DateTimeOffset.MinValue) BadStatistics = true;
+                if (item.Timestamp == DateTimeOffset.MinValue) TokenDamage = true;
                 // Retain modern request and lifecycle history together. Late revisions
                 // keep their original day, and a start before midnight needs its completion
                 // or abort retained as well to distinguish a clipped interval from an active turn.

@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using CodexUsage.Core;
+
+namespace CodexUsage.DailyPanel;
+
+// Historical files need identity and usage only. Live files are read once by
+// SessionLogMonitor and participate in the same reconciliation, even if resumed.
+internal sealed class HistorySources : IDisposable
+{
+    private readonly Dictionary<string, Archive> _archives = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<StatsEvent> _missing = [];
+    private bool _unknownLoss;
+    internal bool Incomplete => _unknownLoss || _missing.Count > 0 || _archives.Values.Any(x => x.Incomplete);
+    private IEnumerable<StatsEvent> Current => _archives.Values.SelectMany(x => x.Events);
+    internal IEnumerable<StatsEvent> Events => Current.Concat(_missing.Where(e => e is MetadataEvent { IsChild: true }));
+
+    private void Retire(Archive archive)
+    {
+        _missing.UnionWith(archive.Events);
+        _unknownLoss |= archive.Incomplete;
+    }
+
+    internal void Reconcile(IEnumerable<StatsEvent> live, Dictionary<(string, string), DateTimeOffset> origins)
+    {
+        if (_missing.Count == 0) return;
+        // A resumed file moves to the live reader. Require the same normalized
+        // evidence there or in an archive mirror before clearing the warning.
+        // Withdraw missing amounts, retaining only original dates and child
+        // exclusions in the projection, so a revision cannot move into today.
+        _missing.ExceptWith(Current);
+        if (_missing.Count != 0) _missing.ExceptWith(live);
+        foreach (var row in _missing)
+        {
+            if (row is not UsageEvent { RequestKey: { } id } use || use.Timestamp == DateTimeOffset.MinValue) continue;
+            var key = (use.SessionKey, id);
+            if (!origins.TryGetValue(key, out var first) || use.Timestamp < first) origins[key] = use.Timestamp;
+        }
+    }
+
+    internal async Task<bool> UpdateAsync(List<string> paths, CancellationToken token)
+    {
+        var changed = false;
+        var retained = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in _archives.Keys.Where(x => !retained.Contains(x)).ToArray())
+        {
+            var old = _archives[path];
+            Retire(old);
+            old.Dispose();
+            _archives.Remove(path);
+            changed = true;
+        }
+        foreach (var path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!_archives.TryGetValue(path, out var file))
+            {
+                try { _archives[path] = file = new Archive(path, Retire); }
+                catch (ArgumentException) { _unknownLoss = true; changed = true; continue; }
+                changed = true;
+            }
+            changed |= await file.ReadAsync(token).ConfigureAwait(false);
+        }
+        return changed;
+    }
+
+    public void Dispose()
+    {
+        foreach (var file in _archives.Values) file.Dispose();
+        _archives.Clear();
+        _missing.Clear();
+        _unknownLoss = false;
+    }
+
+    private sealed class Archive : IDisposable
+    {
+        private readonly DailyLogReader _reader;
+        private readonly EventParser _parser = new();
+        private SourceContext _context;
+        private bool _malformed;
+        internal List<StatsEvent> Events { get; } = [];
+        internal bool Incomplete { get; private set; }
+
+        internal Archive(string path, Action<Archive> retire)
+        {
+            var key = EventParser.Key("daily-source", path);
+            _context = new(key);
+            _reader = new(path);
+            _reader.ResetDetected += () =>
+            {
+                retire(this);
+                Events.Clear();
+                _context = new(key);
+                _malformed = false;
+            };
+        }
+
+        private void AddLine(string line)
+        {
+            var parsed = _parser.Parse(line, _context);
+            _malformed |= parsed.Malformed || parsed.Unsupported;
+            foreach (var item in parsed.Events)
+                if (item is MetadataEvent or UsageEvent { Legacy: false }) Events.Add(item);
+        }
+
+        internal async Task<bool> ReadAsync(CancellationToken token)
+        {
+            var changed = Incomplete;
+            if (_reader.IsStopped) _reader.RetryAccessDenied();
+            long? left = null;
+            try
+            {
+                while (true)
+                {
+                    var batch = await _reader.ReadAvailableAsync(AddLine, token).ConfigureAwait(false);
+                    changed |= batch.BytesRead > 0 || batch.ResetDetected;
+                    _malformed |= batch.InvalidUtf8 || batch.OversizedLine;
+                    Incomplete = _malformed || batch.Missing || batch.AccessDenied || batch.WaitingForCompleteLine || batch.HasMore;
+                    left = left.HasValue ? left - batch.BytesRead : _reader.ObservedLength - _reader.Offset;
+                    if (!batch.HasMore || left <= 0 || batch.BytesRead == 0) return changed || Incomplete;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                var pending = _reader.DrainPendingResult();
+                _malformed |= pending.InvalidUtf8 || pending.OversizedLine;
+                Incomplete = true;
+                if (e is OperationCanceledException) throw;
+                return true;
+            }
+        }
+        public void Dispose() => _reader.Dispose();
+    }
+}

@@ -37,7 +37,8 @@ public static class DailyAggregator
         IEnumerable<(string Session, string Turn, DateTimeOffset At)>? closureHistory = null,
         IEnumerable<DailyClosureFact>? closureFacts = null,
         IReadOnlySet<(string Session, string Request)>? requestConflicts = null,
-        ISet<(string Session, string Request)>? requestConflictProof = null)
+        ISet<(string Session, string Request)>? requestConflictProof = null,
+        bool includeHistory = false, bool historyGaps = false)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(zone);
@@ -52,6 +53,7 @@ public static class DailyAggregator
         if (partial) Issue(DailyIssueCodes.SourcePartial, "来源仍在读取或部分来源不可用");
         var lower = DayBoundary(day, zone);
         var upper = DayBoundary(day.AddDays(1), zone);
+        var firstHistory = includeHistory ? DayBoundary(UsageHistory.Start(day), zone) : lower;
         bool InDay(DateTimeOffset value) => value != DateTimeOffset.MinValue && value >= lower && value < upper;
         bool Relevant(StatsEvent value) => value.Timestamp == DateTimeOffset.MinValue || InDay(value.Timestamp);
 
@@ -84,10 +86,13 @@ public static class DailyAggregator
         var laterRequests = new HashSet<(string Session, string Turn)>();
         var accepted = new List<AcceptedRequest>();
         var modern = usable.OfType<UsageEvent>().Where(x => !x.Legacy).ToArray();
+        if (includeHistory)
+            historyGaps |= rows.OfType<UsageEvent>().Any(x => !x.Legacy && !Root(x) && !children.Contains(x.SessionKey));
         foreach (var missing in modern.Where(x => string.IsNullOrWhiteSpace(x.RequestKey)
             || string.IsNullOrWhiteSpace(x.SessionKey) || string.IsNullOrWhiteSpace(x.TurnKey)
             || string.IsNullOrWhiteSpace(x.RootTurnKey)))
         {
+            historyGaps = true;
             if (Relevant(missing)) Issue(DailyIssueCodes.RequestIdentityMissing, "请求身份缺失");
             if (missing.TurnKey is { } turn) rejectedTurns.Add((missing.SessionKey, turn));
         }
@@ -101,6 +106,7 @@ public static class DailyAggregator
             var missingTime = versions.Any(x => x.Timestamp == DateTimeOffset.MinValue);
             if (conflict || invalid || missingTime)
             {
+                historyGaps = true;
                 if (versions.Any(Relevant)) Issue(conflict ? DailyIssueCodes.RequestRevisionConflict
                     : invalid ? DailyIssueCodes.RequestTokensInvalid : DailyIssueCodes.TimestampMissing,
                     conflict ? "请求修订冲突" : invalid ? "请求 token 字段无效" : "统计事件缺少时间");
@@ -267,9 +273,11 @@ public static class DailyAggregator
             var relevantTurn = hasDailyUsage || starts.Any(InDay) || completesToday || aborts.Any(InDay);
             // Use all of a turn's requests, including a pre-midnight prefix.
             // This cross-check cannot contribute tokens or replace a missing row.
-            var balance = hasDailyUsage || completesToday
+            var inHistory = includeHistory && turn.Requests.Any(x => x.OccurredAt >= firstHistory && x.OccurredAt < upper);
+            var balance = hasDailyUsage || completesToday || inHistory
                 ? Reconcile(turn.Requests, rejectedTurns.Contains((turn.Session, turn.Key)))
                 : TurnBalance.Unknown;
+            if (inHistory && balance == TurnBalance.Shortfall) historyGaps = true;
             if (hasDailyUsage)
             {
                 usageTurns++;
@@ -495,6 +503,7 @@ public static class DailyAggregator
         {
             Issues = Array.AsReadOnly(diagnostics.Values.OrderBy(x => x.Code, StringComparer.Ordinal).ToArray()),
             RequestCount = dayRequests.Length,
+            History = includeHistory ? BuildHistory(accepted, day, zone, historyGaps) : null,
             UsageTurnCount = usageTurns,
             ReconciledUsageTurnCount = reconciledUsageTurns,
             TimedTurnCount = timedTurns,
@@ -660,6 +669,24 @@ public static class DailyAggregator
         _ => null
     };
 
+    private static UsageHistory BuildHistory(List<AcceptedRequest> accepted, DateOnly day, TimeZoneInfo zone, bool gaps)
+    {
+        // Same identities, counters and first-occurrence dates as today's total.
+        // Never sum cumulative snapshots or run the entire aggregator once per date.
+        var start = UsageHistory.Start(day);
+        var days = Enumerable.Range(0, day.DayNumber - start.DayNumber + 1)
+            .Select(i => new UsageDay(start.AddDays(i), null, null, 0)).ToArray();
+        foreach (var group in accepted.GroupBy(x => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(x.OccurredAt, zone).DateTime)))
+        {
+            if (group.Key < start || group.Key > day) continue;
+            var sum = Sum(group);
+            var row = new UsageDay(group.Key, sum.Input, sum.Output, group.Count());
+            days[group.Key.DayNumber - start.DayNumber] = row;
+            gaps |= !row.Total.HasValue;
+        }
+        return new(Array.AsReadOnly(days), gaps);
+    }
+
     private static TokenVector Sum(IEnumerable<AcceptedRequest> values) =>
         values.Aggregate(TokenVector.Zero, (sum, value) => sum + value.Latest.Usage!);
 
@@ -798,7 +825,7 @@ public static class DailyAggregator
         return total + (ended - began).TotalSeconds;
     }
 
-    private static DateTimeOffset DayBoundary(DateOnly day, TimeZoneInfo zone)
+    internal static DateTimeOffset DayBoundary(DateOnly day, TimeZoneInfo zone)
     {
         var local = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
         // Some zones advance their clocks at midnight. Pick the first real instant
