@@ -85,14 +85,15 @@ public sealed class SessionLogMonitor : IDisposable
         var after = Now();
         if (IsLoading || result.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture)
             || result.Day != DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(after, _zone).DateTime))
-            result = await ReadSnapshotAsync(after, cancellationToken).ConfigureAwait(false);
+            result = await RefreshCoreAsync(after, drainBacklog: true, cancellationToken, finishSample: Now).ConfigureAwait(false);
         return result;
     }
 
     public Task<DailySnapshot> RefreshAsync(DateTimeOffset now, CancellationToken cancellationToken = default) =>
         RefreshCoreAsync(now, drainBacklog: false, cancellationToken);
 
-    private async Task<DailySnapshot> RefreshCoreAsync(DateTimeOffset now, bool drainBacklog, CancellationToken cancellationToken)
+    private async Task<DailySnapshot> RefreshCoreAsync(DateTimeOffset now, bool drainBacklog, CancellationToken cancellationToken,
+        Func<DateTimeOffset>? finishSample = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -230,6 +231,17 @@ public sealed class SessionLogMonitor : IDisposable
                     source.VerifiedThisRefresh = false;
                 }
                 catch (OperationCanceledException) { source.Apply(source.Reader.DrainPendingResult()); throw; }
+            }
+            // A writer can append during the catch-up pass too. Project exactly
+            // the rows read, through the time the final read finished. Keep a
+            // different-day sample on its own date, and never move explicit
+            // historical or test snapshots forward.
+            if (finishSample?.Invoke() is { } finished && finished > now
+                && DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(finished, _zone).DateTime) == day)
+            {
+                now = _refreshAt = finished;
+                unchanged &= idle is not null && now < idle.Until;
+                foreach (var source in _sources.Values) source.SampleAt(now, ref rewindBudget);
             }
             // Every file must pass the usual discovery, identity and boundary
             // probes. A reset to zero bytes and a lock both invalidate the total.

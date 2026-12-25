@@ -121,6 +121,22 @@ internal static class UsageHistoryTests
             Check(current.UpdatedAt == end && current.InputTokens == 4
                 && !current.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture)
                 && current.History?.Days[^1].Total == 5, "A record written during startup is not a future event");
+            reads = 0;
+            DateTimeOffset WritingClock()
+            {
+                if (reads++ == 0) return begin;
+                if (reads == 2)
+                {
+                    Write(live, "during-retry", Meta() + Usage("retry", end.AddMilliseconds(5), 3), end);
+                    return end;
+                }
+                return end.AddMilliseconds(25);
+            }
+            var concurrent = await advancing.ReadLiveSnapshotAsync(clock: WritingClock);
+            Check(concurrent.InputTokens == 7 && concurrent.History?.Days[^1].Total == 9
+                && concurrent.UpdatedAt == end.AddMilliseconds(25)
+                && !concurrent.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture),
+                "Concurrent writes in the catch-up read must use its final observation time");
             Write(live, "clock-skew", Meta() + Usage("later", end.AddHours(1), 49), end);
             var future = await advancing.ReadLiveSnapshotAsync(clock: () => end);
             Check(future.InputTokens == 4 && future.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture),
@@ -130,7 +146,7 @@ internal static class UsageHistoryTests
             reads = 0;
             var boundary = await advancing.ReadLiveSnapshotAsync(clock: () => reads++ == 0 ? nextDay.AddSeconds(-1) : nextDay);
             Check(boundary.Day == DateOnly.FromDateTime(midnight) && boundary.InputTokens is null
-                && boundary.History?.Days[^2].Total == 55, "A live scan straddling midnight must roll forward");
+                && boundary.History?.Days[^2].Total == 59, "A live scan straddling midnight must roll forward");
             Console.WriteLine("PASS: live reads catch up once after a concurrent append or midnight and preserve genuine clock warnings");
         }
         finally { home.Delete(true); }
