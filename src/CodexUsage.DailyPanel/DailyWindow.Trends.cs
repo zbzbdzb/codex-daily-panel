@@ -73,6 +73,7 @@ public sealed partial class DailyWindow
         panel.Children.Add(chart);
         SetId(_selectedUsage, "SelectedUsage");
         _selectedUsage.Margin = new Thickness(0, 4, 0, 4);
+        _selectedUsage.LineHeight = 18;
         panel.Children.Add(_selectedUsage);
         SetId(_historyWarning, "HistoryWarning");
         _historyWarning.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Warning");
@@ -101,7 +102,7 @@ public sealed partial class DailyWindow
         string Amount(UsageDay row) => DailyPresentationFormatting.DayAmount(row, _strings);
         string Date(UsageDay row) => row.Day.ToString("MM/dd", CultureInfo.InvariantCulture);
         string Description(UsageDay day) => day.Total.HasValue
-            ? _strings.Format("TrendDay", Date(day), Amount(day)) + "   ·   "
+            ? _strings.Format("TrendDay", Date(day), Amount(day)) + Environment.NewLine
                 + _strings.Format("DayAmounts", Exact(day.InputTokens), Exact(day.OutputTokens))
             : Date(day) + "   " + Amount(day);
         _weekTotal.Text = DailyFormatting.Tokens(h.WeekTotal);

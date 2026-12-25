@@ -73,6 +73,22 @@ public sealed class SessionLogMonitor : IDisposable
     internal Task<DailySnapshot> ReadSnapshotAsync(DateTimeOffset now, CancellationToken cancellationToken = default) =>
         RefreshCoreAsync(now, drainBacklog: true, cancellationToken);
 
+    // A cold history scan can span several writes or midnight. Keep fixed
+    // snapshots deterministic, but let both live entry points take one fresh
+    // sample before displaying an apparent clock error. Never chase a busy
+    // writer indefinitely or drop warnings that survive the second read.
+    internal async Task<DailySnapshot> ReadLiveSnapshotAsync(CancellationToken cancellationToken = default,
+        Func<DateTimeOffset>? clock = null)
+    {
+        DateTimeOffset Now() => clock?.Invoke() ?? DateTimeOffset.UtcNow;
+        var result = await ReadSnapshotAsync(Now(), cancellationToken).ConfigureAwait(false);
+        var after = Now();
+        if (IsLoading || result.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture)
+            || result.Day != DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(after, _zone).DateTime))
+            result = await ReadSnapshotAsync(after, cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
     public Task<DailySnapshot> RefreshAsync(DateTimeOffset now, CancellationToken cancellationToken = default) =>
         RefreshCoreAsync(now, drainBacklog: false, cancellationToken);
 

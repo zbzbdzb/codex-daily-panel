@@ -109,6 +109,29 @@ internal static class UsageHistoryTests
             Check(mixed.Issues.Any(i => i.Code == DailyIssueCodes.SourceUnreadable)
                 && !mixed.Issues.Any(TimingOnly) && mixed.History?.HasGaps == true, "Unreadable rows cannot be dismissed");
             Console.WriteLine("PASS: unidentifiable interruptions separated from unreadable rows");
+            using var advancing = new SessionLogMonitor(home.FullName, zone);
+            var begin = now.AddDays(2);
+            var end = begin.AddSeconds(15);
+            Write(live, "inflight", Meta() + Usage("arrived", begin.AddSeconds(10), 4), end);
+            var sampled = await advancing.ReadSnapshotAsync(begin);
+            Check(sampled.InputTokens is null && sampled.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture),
+                "A fixed historical sample cannot see new arrivals");
+            int reads = 0;
+            var current = await advancing.ReadLiveSnapshotAsync(clock: () => reads++ == 0 ? begin : end);
+            Check(current.UpdatedAt == end && current.InputTokens == 4
+                && !current.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture)
+                && current.History?.Days[^1].Total == 5, "A record written during startup is not a future event");
+            Write(live, "clock-skew", Meta() + Usage("later", end.AddHours(1), 49), end);
+            var future = await advancing.ReadLiveSnapshotAsync(clock: () => end);
+            Check(future.InputTokens == 4 && future.Issues.Any(x => x.Code == DailyIssueCodes.TimestampFuture),
+                "A genuinely future timestamp must remain visible and excluded");
+            var midnight = begin.Date.AddDays(1);
+            var nextDay = new DateTimeOffset(midnight, begin.Offset);
+            reads = 0;
+            var boundary = await advancing.ReadLiveSnapshotAsync(clock: () => reads++ == 0 ? nextDay.AddSeconds(-1) : nextDay);
+            Check(boundary.Day == DateOnly.FromDateTime(midnight) && boundary.InputTokens is null
+                && boundary.History?.Days[^2].Total == 55, "A live scan straddling midnight must roll forward");
+            Console.WriteLine("PASS: live reads catch up once after a concurrent append or midnight and preserve genuine clock warnings");
         }
         finally { home.Delete(true); }
     }

@@ -106,7 +106,9 @@ internal static partial class Program
                 && AutomationProperties.GetName(dayButtons[4]).Contains("0 Token"), "Missing days and zero must differ");
             dayButtons[5].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.SetState(new() { Snapshot = value }, Now.AddMinutes(1), Zone);
-            Require(ById<TextBlock>(pane, "SelectedUsage").Text.Contains("200 Token"), "Date selection lost on refresh");
+            var selected = ById<TextBlock>(pane, "SelectedUsage").Text;
+            Require(selected.Contains("200 Token" + Environment.NewLine + "输入 180") && selected.Contains("输出 20"),
+                "Date selection or its separate input/output breakdown lost on refresh");
             var month = ById<Expander>(pane, "MonthDetails");
             Require(!month.IsExpanded && month.Header.ToString()!.Contains("3 天"), "Month count or initial state invalid");
             month.IsExpanded = true;
