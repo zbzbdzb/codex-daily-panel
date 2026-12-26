@@ -74,7 +74,8 @@ internal static class Program
         Check("exact_output_subtitle", Texts().Contains("639,259") && ById<TextBlock>("TotalOutput").ToolTip?.ToString() == "639,259");
         Check("total_tokens_visible_and_exact", Texts().Contains("121.63M") && Window.CopyText.Contains("121,628,804"));
         Check("two_decimal_tps", Texts().Contains("35.02"));
-        Check("processing_includes_seconds", Texts().Contains("5h 04m 12s"));
+        Check("work_time_includes_seconds", ById<TextBlock>("WorkTime").Text == "5h 00m 41s"
+            && Texts().Contains("Today's work time") && !Texts().Contains("5h 04m 12s"));
         Check("copy_scope_and_precision",
             Window.CopyText.Contains("120,989,545") &&
             Window.CopyText.Contains("Root sessions in the selected log folder.") &&
@@ -88,6 +89,8 @@ internal static class Program
         Render("demo-640.png");
         ById<Expander>("StatisticsDetails").IsExpanded = true;
         await Idle();
+        Check("processing_includes_seconds", ById<TextBlock>("ProcessingTime").Text == "5h 04m 12s"
+            && Texts().Contains("Net processing time"));
         Check("cache_rate_weighted", Texts().Contains("97.43%"));
         Check("exact_reasoning", Texts().Contains("353,523"));
         Check("expanded_details_scroll_without_hiding_footer", ById<ScrollViewer>("StatisticsScroll").ScrollableHeight > 0 && FooterFits());
@@ -116,8 +119,15 @@ internal static class Program
         Window.SetDemo(false);
         Window.SetState(new DailyPresentationState { Snapshot = adjusted }, now, zone);
         await Idle();
-        Check("adjusted_timing_reaches_visible_tps_and_duration", Texts().Contains("12.50") && Texts().Contains("8.0s")
-            && Window.CopyText.Contains("12.50 tok/s") && Window.CopyText.Contains("8.00 seconds"));
+        Check("work_time_includes_first_token_wait", ById<TextBlock>("WorkTime").Text == "10s"
+            && !Texts().Contains("8.0s") && Window.CopyText.Contains("Today's work time: 10.00 seconds"));
+        ById<Expander>("StatisticsDetails").IsExpanded = true;
+        await Idle();
+        Check("adjusted_timing_reaches_visible_tps_and_duration", ById<TextBlock>("AverageTps").Text == "12.50"
+            && ById<TextBlock>("ProcessingTime").Text == "8.0s" && Texts().Contains("8.0s")
+            && Window.CopyText.Contains("12.50 tok/s") && Window.CopyText.Contains("Net processing time: 8.00 seconds"));
+        ById<Expander>("StatisticsDetails").IsExpanded = false;
+        ById<ScrollViewer>("StatisticsScroll").ScrollToTop();
 
         var empty = demo with { InputTokens=null, CachedInputTokens=null, OutputTokens=null, ReasoningTokens=null, AverageTps=null,
             ProcessingSeconds=null, ActiveSeconds=null, Weekly=null, ChatCount=0, TurnCount=0, SourceCount=0, Status="暂无今日可核验 token 记录",
