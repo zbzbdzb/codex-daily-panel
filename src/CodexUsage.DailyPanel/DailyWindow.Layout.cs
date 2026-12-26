@@ -91,12 +91,25 @@ public sealed partial class DailyWindow
         close.Click += (_, _) => Close();
         _pauseButton.MinHeight = 32;
         var commands = new StackPanel { Orientation = Orientation.Horizontal };
+        var analyticsLabel = LocalLabel("Analysis", 13, true);
+        analyticsLabel.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Accent");
+        var analytics = ActionButton(WithIcon(PanelIcons.Glyph(PanelIcons.Chart, 16, "Panel.Accent"), analyticsLabel),
+            "Analysis", "OpenAnalysis");
+        analytics.MinHeight = 32;
+        analytics.Margin = new Thickness(0, 0, 6, 0);
+        analytics.Padding = new Thickness(8, 2, 8, 2);
+        analytics.Click += (_, _) => { if (!_state.IsExiting) AnalysisRequested?.Invoke(); };
+        SizeChanged += (_, _) =>
+        {
+            analyticsLabel.Visibility = ActualWidth < 405 ? Visibility.Collapsed : Visibility.Visible;
+        };
+        commands.Children.Add(analytics);
         commands.Children.Add(_pauseButton);
         commands.Children.Add(close);
         DockPanel.SetDock(commands, Dock.Right);
         top.Children.Add(commands);
         top.Children.Add(PanelIcons.Brand());
-        top.Children.Add(LocalLabel("Title", 18, true));
+        top.Children.Add(FitNumber(LocalLabel("Title", 18, true)));
         header.Children.Add(top);
 
         var status = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -149,9 +162,13 @@ public sealed partial class DailyWindow
         markActions.Children.Add(_clearMarkButton);
         DockPanel.SetDock(markActions, Dock.Right);
         total.Children.Add(markActions);
-        total.Children.Add(Metric("Total", _total, null, _totalExact));
+        total.Children.Add(Metric(_totalLabel, _total, null, _totalExact));
         SetId(_total, "TotalTokens");
         card.Children.Add(total);
+        SetId(_roleSplit, "UsageByRole");
+        _roleSplit.Margin = new Thickness(0, 5, 0, 0);
+        _roleSplit.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Accent");
+        card.Children.Add(_roleSplit);
         SetId(_requestCoverage, "RequestCoverage");
         _requestCoverage.Margin = new Thickness(0, 3, 0, 0);
         card.Children.Add(_requestCoverage);
@@ -204,7 +221,9 @@ public sealed partial class DailyWindow
         detail.Children.Add(_counts);
         detail.Children.Add(_timing);
         detail.Children.Add(_zone);
-        foreach (var key in new[] { "Scope", "Subsets", "WorkTimeHint", "TpsExplanation", "TpsLimit" })
+        _scopeText.Margin = new Thickness(0, 8, 0, 0);
+        detail.Children.Add(_scopeText);
+        foreach (var key in new[] { "Subsets", "WorkTimeHint", "TpsExplanation", "TpsLimit" })
         {
             var line = LocalLabel(key, 12);
             line.Margin = new Thickness(0, 8, 0, 0);

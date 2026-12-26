@@ -21,6 +21,15 @@ public sealed class DailyStrings
     private static readonly IReadOnlyDictionary<string, (string En, string Zh)> Texts = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
     {
         ["Title"]=("Codex Usage", "Codex 用量"), ["Today"]=("Today", "今日"),
+        ["Analysis"]=("Usage analysis", "用量分析"),
+        ["Combined"]=("Combined", "去重合计"), ["MainUsage"]=("Main chats", "主会话"),
+        ["AgentUsage"]=("Subagents", "子代理"),
+        ["Split"]=("Main {0}   ·   Subagents {1}", "主会话 {0}   ·   子代理 {1}"),
+        ["CombinedScope"]=("Includes unique local requests from main chats and subagents. Time, speed and chat activity cover main chats only. Cloud tasks are excluded.",
+            "用量包含本机主会话与子代理的去重请求。时长、速度与会话活动仅统计主会话。云任务不计入。"),
+        ["MarkedCombinedScope"]=("Includes main chats and subagents. Other windows and late entries can change the total.",
+            "统计主会话和子代理的去重合计。其他窗口和延迟写入也会影响总量。"),
+        ["MainActivity"]=("Main chats", "主会话活动"),
         ["PastWeek"]=("Last 7 days", "近 7 天"), ["ThisMonth"]=("Month to date", "本月累计"),
         ["Yesterday"]=("Yesterday (full day)", "昨日全天"), ["NoRecord"]=("No record", "无记录"),
         ["TodayAt"]=("Today by {0}", "今日截至 {0}"),

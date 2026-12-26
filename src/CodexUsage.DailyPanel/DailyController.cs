@@ -19,6 +19,7 @@ namespace CodexUsage.DailyPanel;
 internal sealed class DailyController : IDisposable
 {
     private readonly DailyWindow _window;
+    private AnalysisWindow? _analysis;
     private readonly SessionLogMonitor? _monitor;
     private readonly Func<CancellationToken, Task<DailySnapshot>> _readSnapshot;
     private readonly Action<DailyPresentationState, DateTimeOffset, TimeZoneInfo> _renderState;
@@ -87,6 +88,7 @@ internal sealed class DailyController : IDisposable
         };
         _menu.Items.Add(_pauseItem);
         _menu.Items.Add(_strings["Folder"], null, (_, _) => OpenFolder());
+        _menu.Items.Add(_strings["Analysis"], null, (_, _) => RequestAnalysis());
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(_strings["Exit"], null, async (_, _) => await ExitAsync());
         // Explorer can retain the initial tooltip as part of the accessible name.
@@ -103,6 +105,7 @@ internal sealed class DailyController : IDisposable
             if (!_exiting && !RequestRefresh(RefreshReason.Automatic)) TryRefreshView();
         };
         _window.RefreshRequested += BeginRefresh;
+        _window.AnalysisRequested += RequestAnalysis;
         _window.PauseToggleRequested += TogglePause;
         _window.FolderRequested += OpenFolder;
         _window.ExitRequested += async () => await ExitAsync();
@@ -249,6 +252,7 @@ internal sealed class DailyController : IDisposable
             var now = DateTimeOffset.Now;
             _renderState(_state, now, TimeZoneInfo.Local);
             UpdateTrayText(_state.Project(now, TimeZoneInfo.Local));
+            _analysis?.Update(_state, now, TimeZoneInfo.Local);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -276,6 +280,33 @@ internal sealed class DailyController : IDisposable
         _window.Dispatcher.BeginInvoke(new Action(() => ShowPopup(null)));
     }
 
+    public void RequestAnalysis()
+    {
+        if (_exiting || _window.Dispatcher.HasShutdownStarted) return;
+        _window.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_exiting) return;
+            if (_analysis is null)
+            {
+                var rules = _settingsStore is null || _demo || _window.Standalone
+                    ? null : new ProjectMappings(_settingsStore.DirectoryPath);
+                var panel = new AnalysisWindow(_home, _settings, rules, _demo);
+                panel.RefreshRequested += BeginRefresh;
+                panel.Closed += (_, _) =>
+                {
+                    panel.RefreshRequested -= BeginRefresh;
+                    _analysis = null;
+                };
+                _analysis = panel;
+            }
+            var current = _analysis;
+            current.Update(_state, DateTimeOffset.Now, TimeZoneInfo.Local);
+            if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
+            if (!current.IsVisible) current.Show();
+            current.Activate();
+        }));
+    }
+
     public void HandleOperationFailure(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
@@ -298,7 +329,8 @@ internal sealed class DailyController : IDisposable
         _settings = result.Settings; _strings = new(_settings.Language);
         _state = _state with { Issues = result.Issue is { } issue ? [new DailyIssue(issue.Code)] : [] };
         _window.Configure(_settings);
-        var keys = new[] { "Open", "Copy", "Refresh", _scheduler.IsPaused ? "Resume" : "Pause", "Folder" };
+        _analysis?.Configure(_settings);
+        var keys = new[] { "Open", "Copy", "Refresh", _scheduler.IsPaused ? "Resume" : "Pause", "Folder", "Analysis" };
         for (var i = 0; i < keys.Length; i++) _menu.Items[i].Text = _strings[keys[i]];
         _menu.Items[^1].Text = _strings["Exit"];
         RefreshStartup();
@@ -318,7 +350,12 @@ internal sealed class DailyController : IDisposable
     private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args)
     {
         if (!_disposed && !_window.Dispatcher.HasShutdownStarted)
-            _window.Dispatcher.BeginInvoke(new Action(() => { if (!_disposed) StyleMenu(); }));
+            _window.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_disposed) return;
+                StyleMenu();
+                _analysis?.Configure(_settings);
+            }));
     }
 
     private sealed class MenuColors(bool dark) : Forms.ProfessionalColorTable
@@ -441,7 +478,7 @@ internal sealed class DailyController : IDisposable
             catch (Exception exception) when (exception is not OutOfMemoryException) { HandleOperationFailure(exception); }
             finally
             {
-                try { _window.Close(); }
+                try { _analysis?.Close(); _window.Close(); }
                 finally { _shutdown(); }
             }
         }
@@ -458,6 +495,8 @@ internal sealed class DailyController : IDisposable
         _window.StartupToggleRequested -= ToggleStartup;
         _window.PauseToggleRequested -= TogglePause;
         _window.RefreshRequested -= BeginRefresh;
+        _window.AnalysisRequested -= RequestAnalysis;
+        _analysis?.Close();
         _window.FolderRequested -= OpenFolder;
         _window.Closing -= HideOnClose;
         _timer.Stop();

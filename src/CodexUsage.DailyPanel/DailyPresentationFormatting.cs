@@ -62,7 +62,7 @@ internal static class DailyPresentationFormatting
     internal static bool TokenWarning(DailyPresentationProjection view)
     {
         if (view.Snapshot is not { } snapshot) return false;
-        if (snapshot.Issues.Any(i => i.Code is DailyIssueCodes.TurnTokenMismatch or DailyIssueCodes.TokenOverflow
+        if (snapshot.Issues.Any(i => i.Code is DailyIssueCodes.AnalysisIncomplete or DailyIssueCodes.TurnTokenMismatch or DailyIssueCodes.TokenOverflow
             or DailyIssueCodes.RequestTokensInvalid or DailyIssueCodes.CoverageLost)) return true;
         if (!snapshot.IsPartial) return false;
         return !snapshot.Issues.Any(i => Advisory(i, snapshot))
@@ -146,7 +146,12 @@ internal static class DailyPresentationFormatting
         text.AppendLine(strings["SnapshotDate"] + ": " + value.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " · " + Zone(value.Day, zone, strings));
         void Line(string key, string val) => text.AppendLine(strings[key] + ": " + val);
         Line("Input", Exact(value.InputTokens, strings)); Line("Output", Exact(value.OutputTokens, strings));
-        Line("Total", Exact(DailyFormatting.TotalTokens(value.InputTokens, value.OutputTokens), strings));
+        Line(value.IsCombined ? "Combined" : "Total", Exact(DailyFormatting.TotalTokens(value.InputTokens, value.OutputTokens), strings));
+        if (value.IsCombined && value.Analysis is { } usage)
+        {
+            Line("MainUsage", Exact(usage.Days[^1].Main.Total, strings));
+            Line("AgentUsage", Exact(usage.Days[^1].Agents.Total, strings));
+        }
         if (value.RequestCount is >= 0) Line("UniqueRequests", Exact(value.RequestCount, strings));
         if (TurnMatches(value, strings) is { } matches) Line("TurnTotalsMatched", matches);
         if (CurrentHistory(view) is { } history)
@@ -177,7 +182,7 @@ internal static class DailyPresentationFormatting
             text.AppendLine(strings.Format("Reset", weekly.ResetsAt is { } resets ? Stamp(resets, zone) : strings["Unavailable"]));
         }
         else Line("Weekly", WeeklyUnavailable(view, strings));
-        text.AppendLine(strings["NotLive"]); text.AppendLine(strings["Scope"]); text.AppendLine(strings["Subsets"]);
+        text.AppendLine(strings["NotLive"]); text.AppendLine(strings[value.IsCombined ? "CombinedScope" : "Scope"]); text.AppendLine(strings["Subsets"]);
         text.AppendLine(strings["TpsExplanation"]); text.AppendLine(strings["TpsLimit"]);
         Line("Status", string.Join(" · ", new[] { Activity(view, strings, demo), Quality(view, strings) }.Where(x => x.Length > 0)));
         var reasons = Reasons(view, strings); if (reasons.Length > 0) text.AppendLine(reasons);

@@ -57,7 +57,9 @@ public sealed partial class DailyWindow
             amount.HorizontalAlignment = HorizontalAlignment.Center;
             content.Children.Add(amount);
             content.Children.Add(plot);
-            content.Children.Add(date);
+            var dateLabel = FitNumber(date);
+            dateLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            content.Children.Add(dateLabel);
             var button = new Button { Content = content, Padding = new Thickness(1, 3, 1, 3), Cursor = Cursors.Hand };
             button.SetResourceReference(StyleProperty, "Panel.TextAction");
             SetId(button, "UsageDay" + i);

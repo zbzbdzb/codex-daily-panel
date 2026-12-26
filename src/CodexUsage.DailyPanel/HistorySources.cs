@@ -18,6 +18,7 @@ internal sealed class HistorySources : IDisposable
     private bool _unknownLoss;
     internal bool Incomplete => _unknownLoss || _missing.Count > 0 || _archives.Values.Any(x => x.Incomplete);
     private IEnumerable<StatsEvent> Current => _archives.Values.SelectMany(x => x.Events);
+    internal IEnumerable<UsageLabels> Labels => _archives.Values.Select(x => x.Labels);
     internal IEnumerable<StatsEvent> Events => Current.Concat(_missing.Where(e => e is MetadataEvent { IsChild: true }));
 
     private void Retire(Archive archive)
@@ -93,6 +94,7 @@ internal sealed class HistorySources : IDisposable
         private SourceContext _context;
         private bool _malformed;
         internal List<StatsEvent> Events { get; } = [];
+        internal UsageLabels Labels { get; private set; } = new();
         internal bool Incomplete { get; private set; }
         internal DateTime LatestTurnUtc { get; private set; }
 
@@ -106,6 +108,7 @@ internal sealed class HistorySources : IDisposable
                 retire(this);
                 Events.Clear();
                 LatestTurnUtc = default;
+                Labels = new();
                 _context = new(key);
                 _malformed = false;
             };
@@ -114,6 +117,7 @@ internal sealed class HistorySources : IDisposable
         private void AddLine(string line)
         {
             var parsed = _parser.Parse(line, _context);
+            Labels.Read(line, parsed);
             _malformed |= parsed.Malformed || parsed.Unsupported;
             foreach (var item in parsed.Events)
             {

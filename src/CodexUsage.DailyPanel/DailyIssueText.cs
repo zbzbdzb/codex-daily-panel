@@ -16,6 +16,7 @@ internal static class DailyIssueText
     }
     private static readonly IReadOnlyDictionary<string, (string En, string Zh)> Messages = new Dictionary<string, (string, string)>
     {
+        [DailyIssueCodes.AnalysisIncomplete] = ("Some requests could not be verified. Only known amounts are included.", "部分请求无法核验，合计仅包含可确认的用量。"),
         [DailyIssueCodes.SourcePartial] = ("Sources are still loading or some sources are unavailable.", "来源仍在读取或部分来源不可用。"),
         [DailyIssueCodes.MetadataConflict] = ("Session relationships conflict.", "会话关系冲突。"),
         [DailyIssueCodes.MetadataMissing] = ("Missing session metadata prevents confirming root-session scope.", "缺少会话元数据，无法确认根会话范围。"),

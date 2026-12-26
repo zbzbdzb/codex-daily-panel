@@ -3,6 +3,7 @@ namespace CodexUsage.Daily;
 // Missing days remain explicit gaps. Only an observed request can establish zero.
 public sealed record UsageDay(DateOnly Day, long? InputTokens, long? OutputTokens, int RequestCount)
 {
+    public long? CachedInputTokens { get; init; }
     public long? Total => InputTokens is >= 0 && OutputTokens is >= 0
         && InputTokens <= long.MaxValue - OutputTokens ? InputTokens + OutputTokens : null;
 }

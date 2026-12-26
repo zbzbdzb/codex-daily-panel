@@ -2,7 +2,7 @@ using CodexUsage.Core;
 
 namespace CodexUsage.Daily;
 
-public static class DailyAggregator
+public static partial class DailyAggregator
 {
     internal static readonly TimeSpan RecentObservation = TimeSpan.FromMinutes(15);
 
@@ -38,7 +38,7 @@ public static class DailyAggregator
         IEnumerable<DailyClosureFact>? closureFacts = null,
         IReadOnlySet<(string Session, string Request)>? requestConflicts = null,
         ISet<(string Session, string Request)>? requestConflictProof = null,
-        bool includeHistory = false, bool historyGaps = false)
+        bool includeHistory = false, bool historyGaps = false, UsageLabels? labels = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(zone);
@@ -62,13 +62,18 @@ public static class DailyAggregator
         var children = new HashSet<string>(StringComparer.Ordinal);
         var roots = new HashSet<string>(StringComparer.Ordinal);
         var metadataConflicts = new HashSet<string>(StringComparer.Ordinal);
+        var parents = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var group in rows.OfType<MetadataEvent>().GroupBy(x => x.SessionKey))
         {
             var lastTime = group.Max(x => x.Timestamp);
             var latest = group.Where(x => x.Timestamp == lastTime).Distinct().ToArray();
             if (latest.Select(x => (x.IsChild, x.ParentKey)).Distinct().Count() > 1)
                 metadataConflicts.Add(group.Key);
-            else if (latest[0].IsChild) children.Add(group.Key);
+            else if (latest[0].IsChild)
+            {
+                children.Add(group.Key);
+                parents[group.Key] = latest[0].ParentKey;
+            }
             else roots.Add(group.Key);
         }
         bool Root(StatsEvent value) => roots.Contains(value.SessionKey);
@@ -82,80 +87,15 @@ public static class DailyAggregator
         var observed = usable.Where(x => x.Timestamp != DateTimeOffset.MinValue && x.Timestamp <= now).ToArray();
         var today = observed.Where(x => InDay(x.Timestamp)).ToArray();
 
-        var rejectedTurns = new HashSet<(string Session, string Turn)>();
-        var laterRequests = new HashSet<(string Session, string Turn)>();
-        var accepted = new List<AcceptedRequest>();
         var modern = usable.OfType<UsageEvent>().Where(x => !x.Legacy).ToArray();
         if (includeHistory)
             historyGaps |= rows.OfType<UsageEvent>().Any(x => !x.Legacy && !Root(x) && !children.Contains(x.SessionKey));
-        foreach (var missing in modern.Where(x => string.IsNullOrWhiteSpace(x.RequestKey)
-            || string.IsNullOrWhiteSpace(x.SessionKey) || string.IsNullOrWhiteSpace(x.TurnKey)
-            || string.IsNullOrWhiteSpace(x.RootTurnKey)))
+        var ledger = NormalizeRequests(modern, now, requestOrigins, requestConflicts, (row, code, reason) =>
         {
             historyGaps = true;
-            if (Relevant(missing)) Issue(DailyIssueCodes.RequestIdentityMissing, "请求身份缺失");
-            if (missing.TurnKey is { } turn) rejectedTurns.Add((missing.SessionKey, turn));
-        }
-        foreach (var group in modern.Where(x => !string.IsNullOrWhiteSpace(x.RequestKey)
-            && !string.IsNullOrWhiteSpace(x.SessionKey) && !string.IsNullOrWhiteSpace(x.TurnKey)
-            && !string.IsNullOrWhiteSpace(x.RootTurnKey)).GroupBy(x => x.RequestKey!, StringComparer.Ordinal))
-        {
-            var versions = OrderedRevisions(group);
-            var conflict = RequestConflict(versions) || versions.Any(x => requestConflicts?.Contains((x.SessionKey, x.RequestKey!)) == true);
-            var invalid = versions.Any(x => x.Usage is null || !x.Usage.IsValid);
-            var missingTime = versions.Any(x => x.Timestamp == DateTimeOffset.MinValue);
-            if (conflict || invalid || missingTime)
-            {
-                historyGaps = true;
-                if (versions.Any(Relevant)) Issue(conflict ? DailyIssueCodes.RequestRevisionConflict
-                    : invalid ? DailyIssueCodes.RequestTokensInvalid : DailyIssueCodes.TimestampMissing,
-                    conflict ? "请求修订冲突" : invalid ? "请求 token 字段无效" : "统计事件缺少时间");
-                foreach (var value in versions) rejectedTurns.Add((value.SessionKey, value.TurnKey!));
-                continue;
-            }
-            var selected = versions[^1];
-            // Do not fall back to an older revision when the latest one is from the future.
-            if (selected.Timestamp > now)
-            {
-                // A separate request wholly after this sample cannot invalidate
-                // its observed prefix. An unresolved correction still can.
-                var turn = (selected.SessionKey, selected.TurnKey!);
-                if (versions[0].Timestamp <= now || requestOrigins is not null
-                    && requestOrigins.TryGetValue((selected.SessionKey, selected.RequestKey!), out var first) && first <= now)
-                    rejectedTurns.Add(turn);
-                else laterRequests.Add(turn);
-                continue;
-            }
-            // A request's first valid occurrence is lifecycle evidence. Revision
-            // arrival time must neither move it to another day nor outside its turn.
-            // Keep latest counters separately, with their original revision ordering.
-            var evidence = versions[0];
-            var coverageEvidence = versions[0];
-            List<UsageEvent>? coverageHistory = null;
-            for (var index = 1; index < versions.Length; index++)
-            {
-                var version = versions[index];
-                // Exact replays must not promote an intermediate cumulative snapshot
-                // above a later request's final snapshot. A real counter/snapshot
-                // correction advances evidence order; a thread-only change does not.
-                if (version.Usage != evidence.Usage || version.TurnSnapshot != evidence.TurnSnapshot)
-                    evidence = version;
-                // Aggregate legacy coverage also depends on the thread snapshot.
-                // Keep its revision order separate from unchanged TPS evidence.
-                if (!SamePayload(version, coverageEvidence))
-                {
-                    coverageEvidence = version;
-                    (coverageHistory ??= [versions[0]]).Add(version);
-                }
-            }
-            var occurredAt = versions[0].Timestamp;
-            // A remembered identity/date is a classification fact, not an old token
-            // sample. Current counters still come exclusively from selected.
-            if (requestOrigins is not null && requestOrigins.TryGetValue((selected.SessionKey, selected.RequestKey!), out var origin) && origin < occurredAt)
-                occurredAt = origin;
-            var history = versions.Length == 1 ? versions : coverageHistory?.ToArray() ?? [versions[0]];
-            accepted.Add(new(selected, occurredAt, evidence, coverageEvidence, versions[0].Ordinal, history));
-        }
+            if (Relevant(row)) Issue(code, reason);
+        });
+        var (accepted, rejectedTurns, laterRequests) = ledger;
 
         var dayRequests = accepted.Where(x => InDay(x.OccurredAt)).ToArray();
         TokenVector? totals = dayRequests.Length == 0 ? null : Sum(dayRequests);
@@ -476,6 +416,20 @@ public static class DailyAggregator
             var acceptedKeys = accepted.Select(x => x.Latest.RequestKey!).ToHashSet(StringComparer.Ordinal);
             foreach (var group in modern.Where(x => x.RequestKey is not null && !acceptedKeys.Contains(x.RequestKey)).GroupBy(x => x.RequestKey))
                 if (group.Any(Relevant)) foreach (var evidence in group) coverageProof.Add(evidence);
+            if (includeHistory)
+            {
+                // The combined view has positive agent contributions of its own.
+                // Save identity evidence only. A disappearing file must lower the
+                // visible subtotal and flag the gap until its archive is verified.
+                var childRows = rows.OfType<UsageEvent>().Where(x => children.Contains(x.SessionKey) && !x.Legacy).ToArray();
+                var childLedger = NormalizeRequests(childRows, now, requestOrigins, requestConflicts,
+                    (row, _, _) => { if (Relevant(row)) coverageProof.Add(row); });
+                var agentTurns = childLedger.Accepted.Where(x => InDay(x.OccurredAt))
+                    .Select(x => (x.Latest.SessionKey, x.Latest.TurnKey)).ToHashSet();
+                foreach (var request in childLedger.Accepted)
+                    if (agentTurns.Contains((request.Latest.SessionKey, request.Latest.TurnKey)))
+                        foreach (var evidence in request.CoverageHistory) coverageProof.Add(evidence);
+            }
             foreach (var row in rows.Where(x => x is not (MetadataEvent or QuotaEvent)))
             {
                 if (!Root(row))
@@ -514,6 +468,8 @@ public static class DailyAggregator
         {
             Issues = Array.AsReadOnly(diagnostics.Values.OrderBy(x => x.Code, StringComparer.Ordinal).ToArray()),
             RequestCount = dayRequests.Length,
+            Analysis = includeHistory ? Analyze(rows, day, zone, now, roots, parents, ledger, labels ?? new(),
+                requestOrigins, requestConflicts, historyGaps) : null,
             History = includeHistory ? BuildHistory(accepted, day, zone, historyGaps) : null,
             UsageTurnCount = usageTurns,
             ReconciledUsageTurnCount = reconciledUsageTurns,
@@ -691,7 +647,7 @@ public static class DailyAggregator
         {
             if (group.Key < start || group.Key > day) continue;
             var sum = Sum(group);
-            var row = new UsageDay(group.Key, sum.Input, sum.Output, group.Count());
+            var row = new UsageDay(group.Key, sum.Input, sum.Output, group.Count()) { CachedInputTokens = sum.CachedInput };
             days[group.Key.DayNumber - start.DayNumber] = row;
             gaps |= !row.Total.HasValue;
         }

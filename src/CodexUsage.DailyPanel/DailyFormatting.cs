@@ -57,6 +57,7 @@ internal static class DailyFormatting
 
     internal static string CopyText(DailySnapshot value, bool demo)
     {
+        value = value.ForDisplay();
         var text = new StringBuilder();
         text.AppendLine("Codex Usage" + (demo ? " — Demo" : ""));
         text.AppendLine(value.Day.ToString("yyyy-MM-dd", English) + " · " + ZoneLabel(value.Day));
@@ -81,7 +82,13 @@ internal static class DailyFormatting
             text.AppendLine("Weekly reset: " + (weekly.ResetsAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", English) ?? "Unavailable"));
         }
         else text.AppendLine("Weekly allowance: Unavailable (no valid local log snapshot)");
-        text.AppendLine("Scope: local root sessions only; subagents and cloud tasks excluded.");
+        if (value.IsCombined && value.Analysis is { } analysis)
+        {
+            text.AppendLine("Main chats: " + Exact(analysis.Days[^1].Main.Total));
+            text.AppendLine("Subagents: " + Exact(analysis.Days[^1].Agents.Total));
+            text.AppendLine("Scope: unique local requests from main chats and subagents. Timing covers main chats only.");
+        }
+        else text.AppendLine("Scope: local root sessions only; subagents and cloud tasks excluded.");
         text.AppendLine("Input includes cached input; output includes reasoning. Estimated TPS uses the same eligible complete turns for output and net time; TTFT and observed tool wait intervals are merged before subtraction.");
         text.AppendLine("TTFT is whole-turn first-token latency, not necessarily visible-text latency. Remaining time can include reasoning, network and scheduling; this is not pure generation TPS.");
         text.AppendLine("Status: " + value.Status + (value.IsPartial ? " (partial data)" : ""));

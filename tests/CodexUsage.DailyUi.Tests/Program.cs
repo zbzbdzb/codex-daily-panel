@@ -31,6 +31,7 @@ internal static partial class Program
         TestUsageMarks();
         TestPanelActions();
         TestLoginStartup();
+        TestAnalysisSummary();
         Test("work time on the main card includes waiting and leaves the TPS denominator in details", window =>
         {
             Configure(window, "Dark", "ZhCN");

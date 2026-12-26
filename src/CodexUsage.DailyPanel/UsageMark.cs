@@ -51,11 +51,11 @@ internal sealed record UsageMark(DateOnly Day, DateTimeOffset UpdatedAt, long In
 
 internal sealed record UsageChange(string Range, string Total, string Input, string Output, string Note)
 {
-    internal string CopyText(DailyStrings strings)
+    internal string CopyText(DailyStrings strings, bool combined = false)
     {
         var text = strings["UsageChange"] + ": " + Total + Environment.NewLine + Range;
         if (Input.Length > 0) text += Environment.NewLine + Input + " · " + Output;
         if (Note.Length > 0) text += Environment.NewLine + Note;
-        return text + Environment.NewLine + strings["UsageScope"];
+        return text + Environment.NewLine + strings[combined ? "MarkedCombinedScope" : "UsageScope"];
     }
 }

@@ -24,6 +24,7 @@ public sealed record DailyIssue(string Code)
 
 public static class DailyIssueCodes
 {
+    public const string AnalysisIncomplete = "analysis.incomplete";
     public const string SourcePartial = "source.partial";
     public const string MetadataConflict = "session.metadata_conflict";
     public const string MetadataMissing = "session.metadata_missing";

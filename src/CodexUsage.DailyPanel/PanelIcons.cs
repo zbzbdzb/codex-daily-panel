@@ -8,6 +8,7 @@ namespace CodexUsage.DailyPanel;
 
 internal static class PanelIcons
 {
+    internal const string Chart = "M3,3V17H18 M7,13V9 M11,13V4 M15,13V7";
     // A common 20 DIP coordinate space keeps the actions legible at fractional scaling.
     internal const string Copy = "M7,6H15Q17,6 17,8V16Q17,18 15,18H8Q6,18 6,16V7Q6,6 7,6 M3,13V4Q3,2 5,2H12";
     internal const string Folder = "M2,15V5Q2,3.5 3.5,3.5H8L10,6H15Q17,6 17,8 M2,15L4.5,8.5H18.5L16,16.5H3.5Q2,16.5 2,15Z";

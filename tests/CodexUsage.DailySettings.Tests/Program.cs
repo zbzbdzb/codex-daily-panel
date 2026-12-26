@@ -231,6 +231,21 @@ Test("path errors reject devices and alternate data streams", () =>
     Check(!DailyOptions.TryParse(["--snapshot", Path.Combine(root, "NUL")], out _, out _), "Device accepted.");
     Check(!DailyOptions.TryParse(["--snapshot", Path.Combine(root, "file:stream")], out _, out _), "ADS accepted.");
 });
+Test("analysis can reuse the tray without activating it on Windows login", () =>
+{
+    Check(DailyOptions.TryParse(["--analysis"],out var opts,out _) && opts is { ShowAnalysis: true, AutoStart: false },
+        "Missing analysis launch");
+    foreach (var option in new[] { "--show", "--window", "--autostart", "--snapshot", "--render", "--startup" })
+        Check(!DailyOptions.TryParse(["--analysis",option,..(option is "--render" or "--snapshot" ? new[]{"sample"} :
+            option == "--startup" ? new[]{"status"} : Array.Empty<string>())],out _,out _), "Conflicting launch accepted");
+    var home=Path.Combine(root,"analysis-pipe");
+    using var primary=SingleInstanceCoordinator.Acquire(home);
+    int shows=0, analyses=0;
+    primary.StartListening(()=>Interlocked.Increment(ref shows),()=>Interlocked.Increment(ref analyses));
+    using var client=SingleInstanceCoordinator.Acquire(home);
+    Check(client.TryActivateFromLaunchAsync(TimeSpan.FromSeconds(2),true).GetAwaiter().GetResult()
+        && Volatile.Read(ref shows)==0 && Volatile.Read(ref analyses)==1,"Wrong activation target");
+});
 Test("same normalized home owns one local instance and bounded activation", () =>
 {
     var home = Path.Combine(root, "instance");

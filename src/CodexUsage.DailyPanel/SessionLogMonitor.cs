@@ -277,7 +277,9 @@ public sealed class SessionLogMonitor : IDisposable
             var snapshot = DailyAggregator.Summarize(events.Concat(_history.Events), day, _zone, now, partial,
                 requestOrigins: origins, startHistory: StartHistory(), closureHistory: ClosureHistory(), closureFacts: ClosureFacts(),
                 requestConflicts: RequestConflicts(), includeHistory: _includeHistory,
-                historyGaps: _history.Incomplete || (partial && !onlyTiming)) with { SourceCount = _sources.Count };
+                historyGaps: _history.Incomplete || (partial && !onlyTiming),
+                labels: _includeHistory ? UsageLabels.Merge(_sources.Values.Select(s => s.Labels).Concat(_history.Labels)) : null)
+                with { SourceCount = _sources.Count };
             var reasons = new List<string>();
             var diagnostics = new List<DailyIssue>();
             void Reason(string compatibilityReason, DailyIssue issue)
@@ -387,16 +389,15 @@ public sealed class SessionLogMonitor : IDisposable
     private void RecordLoss(Source source, DailyCoverageState coverage)
     {
         _unprovableCoverage |= source.HasUnretainedRewoundWait;
-        // Use the same day/root/request-occurrence rules as the actual statistics.
-        // A prior-day replay, closed historical turn or confirmed child alone is
-        // not missing today's root-session coverage.
+        // Use the same day, scope and request occurrence rules as the
+        // active projection. A root-only reader need not prove agent usage.
         var required = new HashSet<StatsEvent>();
         var exclusions = new HashSet<StatsEvent>();
         var conflicts = new HashSet<(string Session, string Request)>();
         var observed = _sources.Values.SelectMany(x => x.Events).Concat(ChildEvidence());
         DailyAggregator.Summarize(observed, _day!.Value, _zone, _refreshAt,
             coverageProof: required, exclusionProof: exclusions, requestOrigins: RequestOrigins(), startHistory: StartHistory(), closureHistory: ClosureHistory(), closureFacts: ClosureFacts(),
-            requestConflicts: RequestConflicts(), requestConflictProof: conflicts);
+            requestConflicts: RequestConflicts(), requestConflictProof: conflicts, includeHistory: _includeHistory);
         // Child metadata is a conditional decision fact, rather than a daily
         // contribution. It is needed only while its session still has candidates.
         var events = new HashSet<(string Digest, TimingScopeKey? Scope)>();
@@ -1034,6 +1035,7 @@ public sealed class SessionLogMonitor : IDisposable
         private DateTimeOffset? _nextTimingChange;
         private bool _unassociatedTiming;
         public DailyLogReader Reader { get; }
+        public UsageLabels Labels { get; private set; } = new();
         public IEnumerable<DailySourceEvidence> Evidence => _projectedEvents ??=
             DailyToolTimingParser.ProjectOwnership(_events, _sampleAt, out _nextTimingChange);
         public IEnumerable<StatsEvent> Events => Evidence.Select(x => x.Event);
@@ -1150,6 +1152,7 @@ public sealed class SessionLogMonitor : IDisposable
         public void AddLine(string line)
         {
             var parsed = _parser.Parse(line, _context);
+            Labels.Read(line, parsed);
             var timing = _timing.Parse(line, parsed.Events, _context.SessionKey, out var problem);
             TokenDamage |= parsed.Malformed || parsed.Unsupported || problem == DailyToolTimingParser.AbortProblem.Malformed;
             HasUnidentifiedAbort |= problem == DailyToolTimingParser.AbortProblem.MissingTurn;
@@ -1212,6 +1215,7 @@ public sealed class SessionLogMonitor : IDisposable
         private void ClearEvents()
         {
             _events.Clear();
+            Labels = new();
             _projectedEvents = null;
             _verifiedSample = null;
             _rewoundWaits = null;

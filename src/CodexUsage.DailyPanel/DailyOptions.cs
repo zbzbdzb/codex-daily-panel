@@ -5,11 +5,13 @@ namespace CodexUsage.DailyPanel;
 public sealed record DailyOptions(bool Demo, string? RenderPath, string? SnapshotPath, string Home, string? SettingsDirectory, bool ShowHelp, bool ShowVersion)
 {
     public bool ShowOnStartup { get; init; }
+    public bool ShowAnalysis { get; init; }
     public bool Standalone { get; init; }
     public bool AutoStart { get; init; }
     public string? StartupAction { get; init; }
 
-    public const string HelpText = "CodexDaily [--show | --window | --autostart | --startup <action>] [--codex-home <directory>] [--settings-dir <directory>]\n"
+    public const string HelpText = "CodexDaily [--show | --analysis | --window | --autostart | --startup <action>] [--codex-home <directory>] [--settings-dir <directory>]\n"
+        + "  --analysis             Show the usage analysis window for this tray instance\n"
         + "  --autostart            Start in the tray without activating an existing instance\n"
         + "  --startup on|off|status  Manage the current user's Windows Startup shortcut and exit\n"
         + "  --show                 Open the panel now (default: start in the tray)\n"
@@ -30,6 +32,7 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         if (args.Length > 64) { error = "Too many arguments."; return false; }
         var demo = false;
         var show = false;
+        var analysis = false;
         var standalone = false;
         var autoStart = false;
         string? startupAction = null;
@@ -42,6 +45,7 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
             {
                 case "--demo": demo = true; break;
                 case "--show": show = true; break;
+                case "--analysis": analysis = true; break;
                 case "--window": standalone = true; break;
                 case "--autostart": autoStart = true; break;
                 case "--startup":
@@ -64,6 +68,8 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         }
         // Information-only invocations do not resolve paths or consult the environment.
         if (help || version) { options = new(false, null, null, "", null, help, version); return true; }
+        if (analysis && (show || standalone || autoStart || startupAction is not null || render is not null || snapshot is not null))
+        { error = "--analysis requires an interactive tray launch."; return false; }
         if ((autoStart || startupAction is not null) &&
             (show || standalone || demo || snapshot is not null || (autoStart && startupAction is not null)))
         { error = "Use --autostart or --startup alone with optional directory arguments."; return false; }
@@ -86,7 +92,7 @@ public sealed record DailyOptions(bool Demo, string? RenderPath, string? Snapsho
         catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
         { error = "Invalid path. Supply a normal file or directory path, without device names or streams."; return false; }
         options = new(demo, render, snapshot, home, settings, false, false)
-        { ShowOnStartup = show, Standalone = standalone, AutoStart = autoStart, StartupAction = startupAction };
+        { ShowOnStartup = show, ShowAnalysis = analysis, Standalone = standalone, AutoStart = autoStart, StartupAction = startupAction };
         return true;
     }
 

@@ -1,4 +1,4 @@
-# CodexDaily v0.2.1 使用说明
+# CodexDaily v0.3.0 使用说明
 
 CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压完整目录，双击 `CodexDaily.exe`，再点击通知区域的蓝底白色柱状图。找不到时，展开任务栏的 **∧** 隐藏图标区，或在解压目录的 PowerShell 中运行以下命令。
 
@@ -34,7 +34,7 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 3. 例如开始时输入 300、输出 120，后来输入 400、输出 160，变化就是输入 `+100`、输出 `+40`、合计 `+140`。按 **Ctrl+C** 还会复制这段比较、起止时间和适用范围。
 4. 要从当前数字重新计量，点**重新标记**。点**清除**会停止比较并恢复普通复制。隐藏、切换语言或主题都会保留标记。本地日期变化或退出程序后清除。
 
-变化涵盖本机纳入统计的所有根会话。其他窗口、迟到的日志和对原记录的修订都可能影响结果。数字减少时保留负号并给出提示。任一端统计不完整时会注明比较的是可核验小计。数据未知、过期、读取失败、计数溢出或时间回退时，面板不会给出猜测的差值。当天重新取得可靠读数后，可以继续使用原标记。
+变化涵盖本机纳入统计的主会话与子代理去重合计。其他窗口、迟到的日志和对原记录的修订都可能影响结果。数字减少时保留负号并给出提示。任一端统计不完整时会注明比较的是可核验小计。数据未知、过期、读取失败、计数溢出或时间回退时，面板不会给出猜测的差值。当天重新取得可靠读数后，可以继续使用原标记。
 
 标记仅存于当前进程内。另行运行 `--snapshot` 导出的是数值快照，不含窗口中的标记和差值。
 
@@ -73,9 +73,24 @@ CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压�
 
 **昨日全天**旁的百分比按“今日截至更新时间的用量减去昨日全天用量，再除以昨日全天用量”计算。昨天为零、任一日缺少可靠数字或历史只能给出小计时，省略百分比。旧日期或过期快照不显示相对日期趋势。
 
-只合计有记录的本机根会话。无记录的日期显示 `—`，已知零用量显示 `0`。历史统计读取从月初和七天起点中较早者起更新的日志，文件的修改时间用于选择来源，请求的首次发生时间决定归属日期。镜像、修订和子代理沿用今日统计的处理方式。发现历史来源缺失、读取失败或历史回合短缺时，卡片会标出可核验小计。当日的“日志来源”仅指当日监测文件。导出的 JSON 在 `History.Days` 中提供日期、输入、输出、总量和请求数，并提供 `WeekTotal`、`MonthTotal`、`MonthDaysRecorded` 和 `HasGaps`。
+只合计有记录的本机主会话和子代理。无记录的日期显示 `—`，已知零用量显示 `0`。历史统计读取从月初和七天起点中较早者起更新的日志，文件的修改时间用于选择来源，请求的首次发生时间决定归属日期。镜像、修订和子代理沿用今日统计的处理方式。发现历史来源缺失、读取失败或历史回合短缺时，卡片会标出可核验小计。当日的“日志来源”仅指当日监测文件。导出的 JSON 保留主会话兼容字段，在 `History.Days` 中提供日期、输入、输出、总量和请求数，并提供 `WeekTotal`、`MonthTotal`、`MonthDaysRecorded` 和 `HasGaps`。
 
 Windows 有时会在文件仍打开时保留较早的修改时间。如果历史扫描范围内的文件含有当天的回合起止、中止或请求记录，面板会将它交给当日监测器，补读完整计时依据并复用原来的请求去重规则。修改时间早于整个扫描范围且从未被发现的文件仍有可能缺失。
+
+## 用量分析
+
+从主面板顶部或托盘右键菜单打开**用量分析**，也可以运行 `CodexDaily.exe --analysis`。新窗口和主面板共用同一次读取。默认显示本月至今的去重合计。点击上方的今天、昨天、近 7 天或本月，再点去重合计、主会话或子代理卡片，缓存与排行就会切换到相应范围。F5 刷新，Esc 返回上一级或关闭分析窗口，关闭分析窗口后托盘继续运行。
+
+- **用量构成**按请求归属拆分。主会话包含普通独立对话和分叉会话，子代理按会话元数据判断。沿父链归到主对话，找不到父对话的代理列在“未关联父对话”。同一根回合中的不同请求独立计数。相同响应在同一根回合有镜像时只计一次，主会话优先。镜像金额冲突时提示缺口。没有可核验请求的日子显示 `—`。有主会话记录但没有子代理请求时，子代理显示 `0`。
+- **缓存输入占比**用所选范围的缓存输入之和除以全部输入之和。非缓存输入等于全部输入减去缓存输入。无输入或缓存数量未知时，比例显示 `—`。这个比例只描述输入 Token 的构成。点击**逐日明细**可看整个可用日期范围的缓存与非缓存输入，点击一天查看当天排行。
+- **用量排行**默认按总 Token 从高到低排列。点击非缓存输入、输出、请求数等列头可以换指标，右侧占比也随之改变。筛选名称时保留原名次和占比分母。点击一行可以看该项的用量构成和关联分组。各张榜分别拆解同一批请求，不能把三张榜相加。
+- **对话**按主对话归类，点进一条可查看具体主会话及各子代理、项目和模型。在本机打开此窗口时，程序尝试从所选日志根目录的 `session_index.jsonl` 获取标题，不读取消息正文作为标题。缺少标题时使用简短代号。
+- **项目**默认按回合工作目录分别统计，缺少回合路径时退回会话初始目录。一个对话可以跨项目。托盘版在项目榜点击**项目归类**，给多个路径填写同名项目即可合并。规则包括子目录，优先匹配最长的完整目录前缀。清空名称可移除该规则。只在明确保存时写入设置目录的 `projects.json`。演示和独立窗口不写入项目规则。
+- **模型**优先使用请求中记录的模型。缺失时只取同一线程、同一回合及同一根回合的唯一模型配置。无法确定的请求列在“未知模型”。推断数量可在模型榜下方或该行提示中查看。
+
+分享截图前可点**隐藏名称**，遮住对话、目录和项目名。主面板的复制统计包含去重合计、主会话与子代理小计、缓存与非缓存输入。名称、目录、请求标识和榜单不写入复制文本或 JSON。
+
+为兼容旧脚本，`--snapshot` 顶层的用量字段、`RequestCount`、回合对账数量和 `History` 保持主会话范围。使用 **`Analysis.Days`** 获取与面板一致的逐日数据。每项的 `Day` 是本机日期，`Main`、`Agents`、`Combined` 分别提供主会话、子代理和去重合计的 `Input`、`Cached`、`Uncached`、`Output`、`Reasoning`、`Total`、`Requests` 和 `CacheRate`。比例为 0 到 1 的小数。最后一天的 `Combined` 对应面板当日读数。`MatchedTurns`、`Turns` 对应合计对账数量，`Mirrors` 表示排除的镜像数量，`Analysis.HasGaps` 表示存在未确认覆盖的来源或记录。旧格式快照仅作为检查依据。
 
 ## 怎样理解状态
 
@@ -99,10 +114,10 @@ Windows 有时会在文件仍打开时保留较早的修改时间。如果历史
 ## 统计范围
 
 - 本机时区的今日请求，来自选定 home 下的 `sessions` 和 `archived_sessions`。路径按显式 `--codex-home <目录>`、非空白的 `CODEX_HOME`、用户目录的 `.codex` 的顺序确定。
-- 只汇总根会话，不计子代理、云任务、其他机器以及服务端未落入本机日志的用量。并非账号全部 token 账单。
+- 用量包含本机可核验的主会话和子代理请求。工作时长、速度与会话活动沿用主会话范围。云端未落入本机日志的用量和其他设备数据不在范围内。
 - 面板检查两个目录中当天更新的所有合格日志，也包括保存在旧日期目录、今天继续写入的会话。遇到锁定、损坏或无法访问的文件时，面板保留可核验小计，也会说明数据可能不完整。
-- **去重请求数**按本机根会话中符合条件的请求身份计算。归档副本和修订不会增加请求数。**日志来源**是纳入监测的文件数，可能包括副本或暂时锁定的文件。复制统计及 JSON 快照分别提供这两个数值，JSON 字段为 `RequestCount` 和 `SourceCount`。
-- **回合对账相符**的分母是今天有已计入请求的回合数，分子是请求合计与最新有效回合快照的输入、输出、缓存、推理和总量都一致的回合数。例子中的 `9/10` 表示 10 个回合中有 9 个核对相符。JSON 对应字段为 `ReconciledUsageTurnCount` 和 `UsageTurnCount`。跨午夜的回合用全部请求核对，今日用量只取今天发生的请求。核对相符不保证未落盘的请求或旧格式快照均已覆盖。
+- **去重请求数**按本机主会话与子代理中符合条件的请求身份计算。归档副本和修订不会增加请求数。**日志来源**是纳入监测的文件数，可能包括副本或暂时锁定的文件。JSON 中对应当日 `Analysis.Days` 的 `Combined.Requests` 和顶层 `SourceCount`。
+- **回合对账相符**的分母是今天有已计入请求的回合数，分子是请求合计与最新有效回合快照的输入、输出、缓存、推理和总量都一致的回合数。例子中的 `9/10` 表示 10 个回合中有 9 个核对相符。JSON 中当日 `Analysis.Days` 的 `MatchedTurns` 和 `Turns` 与面板一致。跨午夜的回合用全部请求核对，今日用量只取今天发生的请求。核对相符不保证未落盘的请求或旧格式快照均已覆盖。
 - 回合尚未结束时也会核对。有效回合累计总量大于请求合计时，面板会提示可能缺少请求，继续保留已核实的小计。缺失、冲突或较小的快照不能证明少了多少用量。程序不会直接用快照补差。
 - 每批读取最多 4 MiB。面板与命令行快照分批读到本轮观察到的文件长度，后续追加继续从已读位置处理。v0.2.1 取消了原先按文件数和事件数截断用量的限制。内存需求取决于实际统计事件、身份和时间证据的数量。监测器读完一整行到文件末尾后会释放行缓冲区。
 - 普通统计行的读取上限是 4 MiB。超大行使用流式校验，只有结构完整且类型明确的 `response_item`、`turn_context`、`compacted` 或 `event_msg.item_completed` 通知可以丢弃正文。工具事件只提取允许的时序字段。无法识别的超大工具时序会影响速度估算。超大的统计行、未知类型、存在歧义或损坏的行仍会触发不完整提示。
@@ -148,9 +163,10 @@ Windows 有时会在文件仍打开时保留较早的修改时间。如果历史
 
 | 参数 | 行为 |
 | --- | --- |
-| `--codex-home <目录>` | 明确选择日志 home，读取其中的 `sessions` 与 `archived_sessions` |
-| `--settings-dir <目录>` | 明确选择主题/语言设置目录 |
+| `--codex-home <目录>` | 明确选择日志 home。读取 `sessions` 与 `archived_sessions`，显示对话名时另读 `session_index.jsonl` |
+| `--settings-dir <目录>` | 明确选择主题、语言和项目归类设置目录 |
 | `--show` | 启动后直接显示面板，支持与 `--demo` 一起使用。不能和 `--snapshot` 或 `--render` 同时使用。 |
+| `--analysis` | 打开用量分析，支持 `--demo`。与 `--show`、`--window`、登录启动、快照和渲染选项互斥。 |
 | `--startup on`、`--startup off`、`--startup status` | 创建或更新、移除、查询当前用户的启动快捷方式，然后退出。可附加目录参数，不读取日志。 |
 | `--autostart` | 供登录快捷方式使用。仅启动托盘，若同一目录已有实例则直接退出。可附加目录参数，不能与其他操作组合。 |
 | `--window` | 独立窗口模式，支持 `--demo`。不能与 `--show`、`--snapshot` 或 `--render` 同时使用。 |
@@ -164,7 +180,7 @@ Windows 有时会在文件仍打开时保留较早的修改时间。如果历史
 
 `--help` / `--version` 在上述语法检查通过后直接返回：不解析路径、不读取日志或设置，也不再检查 show、render、snapshot 的互斥关系。两者同时出现时帮助优先。因此有效信息查询可以忽略不适用的路径或输出组合，但不能忽略未知选项和缺值。
 
-执行实际操作时，`--show`、`--render`、`--snapshot` 三项至多选一。无效或空白路径返回 2。路径规范化拒绝设备路径、保留设备名、文件流及不支持的字符等。该检查不证明目标存在或可写。实际读写失败另按执行结果处理。
+执行实际操作时，`--analysis`、`--show`、`--render`、`--snapshot` 四项至多选一。无效或空白路径返回 2。路径规范化拒绝设备路径、保留设备名、文件流及不支持的字符等。该检查不证明目标存在或可写。实际读写失败另按执行结果处理。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -191,7 +207,7 @@ snapshot 返回 0 不要求 `IsPartial=false`，也不证明真实账号完整�
 
 升级时先从应用菜单正常退出旧实例，把新包完整解压到新目录，再启动新 EXE。不要覆盖仍在运行的目录。只复制 EXE 或混用 Core、DailyCore、面板 DLL 会失去构建身份保证。默认偏好设置位于解压目录外，因此新目录仍会读取同一份主题/语言设置。使用不同 `--settings-dir` 可独立保存偏好。
 
-没有安装程序或后台服务。移除前请先取消勾选登录启动（或执行 `CodexDaily.exe --startup off`），再正常退出并删除不再需要的解压目录。若也要清除偏好，另行处理 `%LOCALAPPDATA%\CodexDaily\settings.json` 或自己指定设置目录内的文件。删除程序目录不会自动清除外部偏好或启动快捷方式，日志 home 不属于卸载范围。自包含包内的 Microsoft .NET 许可随 `licenses` 目录保留。
+没有安装程序或后台服务。移除前请先取消勾选登录启动（或执行 `CodexDaily.exe --startup off`），再正常退出并删除不再需要的解压目录。若也要清除偏好，另行处理 `%LOCALAPPDATA%\CodexDaily\settings.json`、同目录的 `projects.json` 或自己指定设置目录内的文件。删除程序目录不会自动清除外部偏好或启动快捷方式，日志 home 不属于卸载范围。自包含包内的 Microsoft .NET 许可随 `licenses` 目录保留。
 
 ## 构建与验证
 
@@ -207,13 +223,14 @@ snapshot 返回 0 不要求 `IsPartial=false`，也不证明真实账号完整�
 
 Extract the complete Windows x64 ZIP into a new folder. Run `CodexDaily.exe` and click the blue bar-chart icon in the notification area. You can also launch `CodexDaily.exe --show` to open the panel immediately. A second launch with the same user and log directory asks the existing instance to show its panel on the screen under the pointer. Self-contained builds include the runtime. Framework-dependent builds require .NET 10 Windows Desktop Runtime.
 
-- **Mark usage** saves today's current reading in memory. For example, a total of 420 followed by 560 shows **+140**. The comparison includes other local root sessions, delayed entries and corrections. A decrease keeps its sign. The timestamps are reading times. **Reset mark** starts again, and **Clear** removes the comparison. Leaving the panel hidden keeps the mark until the local date changes or the app exits.
+- **Usage analysis** opens from the tray, panel or `CodexDaily.exe --analysis`. Choose a date range and select Combined, Main chats or Subagents. View daily cached and uncached input, then sort chats, projects or models. Select an entry for its breakdown. Group folders using project names and hide local names before sharing screenshots. Project rules are stored in `projects.json` only when saved. Chat names come from the local `session_index.jsonl` when available.
+- **Mark usage** saves today's current reading in memory. For example, a total of 420 followed by 560 shows **+140**. The comparison includes other local chats and subagents, delayed entries and corrections. A decrease keeps its sign. The timestamps are reading times. **Reset mark** starts again, and **Clear** removes the comparison. Leaving the panel hidden keeps the mark until the local date changes or the app exits.
 - **Pause** and **Resume** control automatic refresh from either the panel or the tray. An in-flight read can finish. Press **F5** to request one read even while paused. **Ctrl+C** copies exact counts, dates, scope, timing notes, quality and any active comparison. Shortcuts apply while the panel has focus and the pickers are closed.
 - **Esc**, clicking outside or the close button hides the panel. Press Esc once to close an open picker. Use **Exit panel** or the power button to quit.
 - **Appearance and language** offers System, Light and Dark themes plus System, Simplified Chinese and English. Preferences are stored in `%LOCALAPPDATA%\CodexDaily\settings.json`. Use `--settings-dir` to choose a different location.
 
 **Partial** means only a verifiable subtotal is available. Comparisons keep this qualification if either reading is partial. **Stale** shows an earlier dated reading. Missing counts appear as a dash. Missing, stale or reversed readings cannot produce a new delta.
 
-The panel scans eligible files in both `sessions` and `archived_sessions` in batches. The total card shows the number of unique root requests and monitored files. Replayed requests count once, and corrections stay on the original day. Legacy cumulative snapshots may overlap with known requests, so they are never added separately. A locked or malformed log can also trigger a coverage warning. Subagents, remote-only tasks and other computers are outside this scope. Exit an older tray instance before opening an updated build.
+The panel scans eligible files in both `sessions` and `archived_sessions` in batches. The total card shows the number of unique local requests and monitored files. Replayed requests count once, and corrections stay on the original day. Legacy cumulative snapshots may overlap with known requests, so they are never added separately. A locked or malformed log can also trigger a coverage warning. Local subagent usage is included. Work time and speed cover main chats only. Remote-only tasks and other computers are excluded. The JSON snapshot includes `Analysis.Days` with `Main`, `Agents` and `Combined`. Its original top-level usage fields retain main-chat totals. Exit an older tray instance before opening an updated build.
 
-The weekly bar shows the remaining balance reported in a local log. Zero, expired and missing balances have different displays. A log snapshot may lag behind actual account usage. For an isolated example, use `CodexDaily.exe --demo --show --settings-dir .\example-settings`. Use `--codex-home` to select a log root. Do not combine `--show`, `--render` or `--snapshot` with one another. The JSON snapshot does not contain the in-memory mark.
+The weekly bar shows the remaining balance reported in a local log. Zero, expired and missing balances have different displays. A log snapshot may lag behind actual account usage. For an isolated example, use `CodexDaily.exe --demo --show --settings-dir .\example-settings`. Use `--codex-home` to select a log root. Do not combine `--analysis`, `--show`, `--render` or `--snapshot` with one another. The JSON snapshot does not contain the in-memory mark.

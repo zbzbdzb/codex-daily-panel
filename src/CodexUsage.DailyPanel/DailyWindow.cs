@@ -23,6 +23,9 @@ public sealed partial class DailyWindow : Window
     private readonly TextBlock _total = Label("—", 32, true), _input = Label("—", 22, true), _output = Label("—", 22, true);
     private readonly TextBlock _totalExact = Label("", 12), _inputExact = Label("", 12), _outputExact = Label("", 12);
     private readonly TextBlock _requestCoverage = Label("", 12);
+    private readonly TextBlock _roleSplit = Label("", 13, true), _totalLabel = Label("", 12);
+    private readonly TextBlock _scopeText = Label("", 12), _changeScope = Label("", 12);
+    internal event Action? AnalysisRequested;
     private readonly TextBlock _tps = Label("—", 22, true), _workTime = Label("—", 22, true);
     private readonly TextBlock _workTimeLabel = Label("", 12);
     private readonly TextBlock _weekly = Label("", 16, true), _weeklyObserved = Label("", 12), _weeklyReset = Label("", 12);
@@ -147,6 +150,16 @@ public sealed partial class DailyWindow : Window
         _activity.Text = DailyPresentationFormatting.Activity(view, _strings, _demo);
         ((UIElement)_activity.Parent).Visibility = _activity.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RenderActions(view);
+        bool combined = value?.IsCombined == true;
+        _totalLabel.Text = _strings[combined ? "Combined" : "Total"];
+        _scopeText.Text = _strings[combined ? "CombinedScope" : "Scope"];
+        _changeScope.Text = _strings[combined ? "MarkedCombinedScope" : "UsageScope"];
+        var role = value?.Analysis?.Days[^1];
+        _roleSplit.Visibility = role is null ? Visibility.Collapsed : Visibility.Visible;
+        _roleSplit.Text = role is null ? "" : _strings.Format("Split", DailyFormatting.Tokens(role.Main.Total),
+            DailyFormatting.Tokens(role.Agents.Total));
+        _roleSplit.ToolTip = role is null ? null : _strings.Format("Split",
+            DailyPresentationFormatting.Exact(role.Main.Total, _strings), DailyPresentationFormatting.Exact(role.Agents.Total, _strings));
         Tokens(_total, _totalExact, DailyFormatting.TotalTokens(value?.InputTokens, value?.OutputTokens));
         _requestCoverage.Text = DailyPresentationFormatting.RequestCoverage(value, _strings);
         _requestCoverage.Visibility = _requestCoverage.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -316,9 +329,8 @@ public sealed partial class DailyWindow : Window
         _changePanel.Children.Add(parts);
         _changeNote.SetResourceReference(TextBlock.ForegroundProperty, "Panel.Warning");
         _changePanel.Children.Add(_changeNote);
-        var scope = LocalLabel("UsageScope", 12);
-        SetId(scope, "UsageScope");
-        _changePanel.Children.Add(scope);
+        SetId(_changeScope, "UsageScope");
+        _changePanel.Children.Add(_changeScope);
     }
 
     private void RenderUsageChange(DailyPresentationProjection view)
@@ -355,7 +367,7 @@ public sealed partial class DailyWindow : Window
     private string FormatCopy(DailyPresentationProjection view)
     {
         var text = DailyPresentationFormatting.Copy(view, _strings, _zoneInfo, _demo);
-        return _change is null ? text : text + Environment.NewLine + _change.CopyText(_strings);
+        return _change is null ? text : text + Environment.NewLine + _change.CopyText(_strings, view.Snapshot?.IsCombined == true);
     }
 
     private void PreferencesSelected(object sender, SelectionChangedEventArgs args)

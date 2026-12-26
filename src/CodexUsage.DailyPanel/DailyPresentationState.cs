@@ -29,7 +29,8 @@ public sealed record DailyPresentationState
         // can still satisfy the aggregator's existing 15-minute age contract.
         var activityExpired = Snapshot is { } active && now - active.UpdatedAt > TimeSpan.FromMinutes(15);
         var issues = new List<DailyIssue>();
-        if (Snapshot is { } snapshot) issues.AddRange(snapshot.Issues);
+        var displayed = Snapshot?.ForDisplay();
+        if (displayed is { } snapshot) issues.AddRange(snapshot.Issues);
         issues.AddRange(Issues);
         if (RefreshFailed) issues.Add(new(DailyIssueCodes.RefreshFailed));
         if (differentDay) issues.Add(DailyIssue.With(DailyIssueCodes.StaleDay,
@@ -45,7 +46,8 @@ public sealed record DailyPresentationState
         var futureWeekly = weekly is not null && weekly.ObservedAt > now;
         if (weeklyExpired) issues.Add(new(DailyIssueCodes.WeeklyExpired));
         if (futureWeekly) issues.Add(new(DailyIssueCodes.WeeklyObservationFuture));
-        return new(this, day, stale, differentDay,
+        var displayState = ReferenceEquals(Snapshot, displayed) ? this : this with { Snapshot = displayed };
+        return new(displayState, day, stale, differentDay,
             stale || IsPaused || IsExiting || activityExpired ? null : Snapshot?.ActiveTurns,
             stale || weeklyExpired || futureWeekly ? null : weekly, issues.AsReadOnly());
     }

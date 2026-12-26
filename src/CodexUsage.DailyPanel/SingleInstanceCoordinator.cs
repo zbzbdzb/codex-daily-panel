@@ -15,6 +15,7 @@ namespace CodexUsage.DailyPanel;
 public sealed class SingleInstanceCoordinator : IDisposable
 {
     private static readonly byte[] Activation = "activate\n"u8.ToArray();
+    private static readonly byte[] Analysis = "analysis\n"u8.ToArray();
     private static readonly byte[] Acknowledgement = "ok\n"u8.ToArray();
     private readonly string _pipeName;
     private readonly NamedPipeServerStream? _server;
@@ -61,15 +62,15 @@ public sealed class SingleInstanceCoordinator : IDisposable
     internal static bool IsOwnedByUser(PipeSecurity security, SecurityIdentifier user) =>
         user.Equals(security.GetOwner(typeof(SecurityIdentifier)));
 
-    public void StartListening(Action activate)
+    public void StartListening(Action activate, Action? openAnalysis = null)
     {
         ArgumentNullException.ThrowIfNull(activate);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!IsPrimary || _listener is not null) throw new InvalidOperationException("Only a new primary may listen.");
-        _listener = ListenAsync(activate);
+        _listener = ListenAsync(activate, openAnalysis);
     }
 
-    private async Task ListenAsync(Action activate)
+    private async Task ListenAsync(Action activate, Action? openAnalysis)
     {
         while (!_lifetime.IsCancellationRequested)
         {
@@ -80,9 +81,11 @@ public sealed class SingleInstanceCoordinator : IDisposable
                 request.CancelAfter(TimeSpan.FromMilliseconds(750));
                 var input = new byte[Activation.Length];
                 await _server.ReadExactlyAsync(input, request.Token).ConfigureAwait(false);
-                if (input.AsSpan().SequenceEqual(Activation))
+                var action = input.AsSpan().SequenceEqual(Activation) ? activate
+                    : input.AsSpan().SequenceEqual(Analysis) ? openAnalysis : null;
+                if (action is not null)
                 {
-                    activate();
+                    action();
                     await _server.WriteAsync(Acknowledgement, request.Token).ConfigureAwait(false);
                     await _server.FlushAsync(request.Token).ConfigureAwait(false);
                     // Disconnect can discard unread pipe bytes. Wait for the client's
@@ -105,11 +108,11 @@ public sealed class SingleInstanceCoordinator : IDisposable
     public Task<bool> TryActivateAsync(TimeSpan timeout, CancellationToken cancellationToken = default) =>
         TryActivateAsync(timeout, null, cancellationToken);
 
-    internal Task<bool> TryActivateFromLaunchAsync(TimeSpan timeout) =>
-        TryActivateAsync(timeout, AllowSetForegroundWindow);
+    internal Task<bool> TryActivateFromLaunchAsync(TimeSpan timeout, bool analysis = false) =>
+        TryActivateAsync(timeout, AllowSetForegroundWindow, analysis: analysis);
 
     internal async Task<bool> TryActivateAsync(TimeSpan timeout, Func<uint, bool>? allowForeground,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool analysis = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!OperatingSystem.IsWindows() || IsPrimary || timeout <= TimeSpan.Zero || timeout > TimeSpan.FromSeconds(5)) return false;
@@ -127,7 +130,7 @@ public sealed class SingleInstanceCoordinator : IDisposable
             if (!IsOwnedByUser(pipe.GetAccessControl(), user)) return false;
             lifetime.Token.ThrowIfCancellationRequested();
             if (allowForeground is not null) TransferForeground(pipe.SafePipeHandle, allowForeground, lifetime.Token);
-            await pipe.WriteAsync(Activation, lifetime.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(analysis ? Analysis : Activation, lifetime.Token).ConfigureAwait(false);
             await pipe.FlushAsync(lifetime.Token).ConfigureAwait(false);
             var reply = new byte[Acknowledgement.Length];
             await pipe.ReadExactlyAsync(reply, lifetime.Token).ConfigureAwait(false);
