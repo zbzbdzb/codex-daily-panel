@@ -30,6 +30,58 @@ internal static partial class Program
 
     private static void TestAnalysisSummary()
     {
+        Test("chat rows show the complete indexed title, including duplicates, after sorting and privacy changes", _ =>
+        {
+            var folder = Directory.CreateTempSubdirectory("chat-titles-");
+            var panel = new AnalysisWindow(folder.FullName, new(1, ThemePreference.Dark, LanguagePreference.ZhCN), null)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000, Top = -20000, Width = 720, ShowActivated = false, ShowInTaskbar = false
+            };
+            try
+            {
+                const string title = "核对桌面应用中跨多个工作区的每日用量，保留原有名称并验证自动换行";
+                string IndexRow(string key) => JsonSerializer.Serialize(new { id = key, thread_name = title, updated_at = Now }) + "\n";
+                File.WriteAllText(Path.Combine(folder.FullName, "session_index.jsonl"), IndexRow("a") + IndexRow("b"));
+                var rows = new[] { "a", "b", "c" }.SelectMany((key, i) =>
+                {
+                    var session = EventParser.Key("session", key);
+                    var tokens = new TokenVector(500 - i * 100, 50, 10 + i, 1, 510 - i * 99);
+                    return new StatsEvent[]
+                    {
+                        new MetadataEvent(session, Now.AddDays(-1), false, null),
+                        new UsageEvent(session, "turn", "turn", key, Now.AddMinutes(-1), 1, tokens, tokens, null)
+                    };
+                });
+                var source = DailyAggregator.Summarize(rows, new DateOnly(2026, 10, 23), Zone, Now, includeHistory: true);
+                panel.Show();
+                panel.Update(new() { Snapshot = source }, Now, Zone);
+                panel.UpdateLayout();
+                TextBlock Name(int i) => ById<TextBlock>(panel, "RankName" + i);
+                void Click(string id)
+                {
+                    ById<Button>(panel, id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    panel.UpdateLayout();
+                }
+                PumpUntil(() => Name(0).Text.StartsWith(title, StringComparison.Ordinal), "title not loaded");
+                Require(Name(0).Text == title && Name(1).Text == title, "rank suffix was appended to identical titles");
+                Require(Name(0).TextWrapping == TextWrapping.Wrap && Name(0).TextTrimming == TextTrimming.None
+                    && Name(0).ActualHeight > Name(0).FontSize * 2, "title clipped in the normal view");
+                Require(Name(2).Text == "标题暂不可用", "missing title replaced by a synthetic chat number or identifier");
+                Click("SortOutput");
+                Require(Name(1).Text == title && Name(2).Text == title, "title changed with rank");
+                Click("ToggleNames");
+                Require(Name(0).Text == "标题已隐藏" && Name(1).Text == "标题已隐藏"
+                    && !AutomationProperties.GetName(ById<Button>(panel, "Rank1")).Contains(title),
+                    "private title visible or replaced by a misleading name");
+                Click("ToggleNames");
+                PumpUntil(() => Name(1).Text == title && Name(2).Text == title, "real names not restored");
+                Click("Rank1");
+                Require(ById<TextBlock>(panel, "DetailTotal").Text.Contains("411"), "same-name chats merged");
+                Require(Name(0).Text == "主会话 · " + title, "missing indexed thread title");
+            }
+            finally { panel.Close(); folder.Delete(true); }
+        });
         Test("analysis window selects scopes, dates, models, per-day cache and child drill-down", _ =>
         {
             var panel = new AnalysisWindow(null, new(1, ThemePreference.Dark, LanguagePreference.ZhCN), null);

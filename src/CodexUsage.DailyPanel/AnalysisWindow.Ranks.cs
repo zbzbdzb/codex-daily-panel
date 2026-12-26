@@ -31,12 +31,16 @@ internal sealed partial class AnalysisWindow
         if (dim == UsageDimension.Model) return rank.Label!;
         if (dim is UsageDimension.Conversation or UsageDimension.Thread)
         {
-            var role = rank.Report.Main.Requests == 0 && dim == UsageDimension.Thread ? _strings["AgentUsage"] :
-                dim == UsageDimension.Thread ? _strings["MainUsage"] : DimensionName(dim);
-            if (_private) return role + " " + (index + 1).ToString("00");
-            if (_names.TryGetValue(rank.Key, out var title))
-                return dim == UsageDimension.Thread ? role + " · " + title : title;
-            return role + " · " + rank.Key[..Math.Min(8, rank.Key.Length)];
+            var role = rank.Report.Main.Requests == 0 ? _strings["AgentUsage"] : _strings["MainUsage"];
+            if (_private) return dim == UsageDimension.Thread ? role : T("标题已隐藏", "Title hidden");
+            if (!_names.TryGetValue(rank.Key, out var title))
+            {
+                if (_demo) title = rank.Key;
+                else if (_home is not null && _lastNames == DateTime.MinValue)
+                    title = T("正在读取标题…", "Loading title…");
+                else title = T("标题暂不可用", "Title unavailable");
+            }
+            return dim == UsageDimension.Thread ? role + " · " + title : title;
         }
         if (_private) return DimensionName(dim) + " " + (index + 1).ToString("00");
         var label = rank.Label!;
@@ -205,18 +209,19 @@ internal sealed partial class AnalysisWindow
             empty.HorizontalAlignment = HorizontalAlignment.Center; empty.Margin = new Thickness(0, 32, 0, 32);
             _rows.Children.Add(empty); return;
         }
-        var repeated = visible.GroupBy(x => x.Title).Where(x => x.Count() > 1).Select(x => x.Key).ToHashSet();
+        // A chat's title belongs to its thread. Sorting, filtering or a duplicate
+        // title must never rewrite it. Only folders need path disambiguation.
+        bool chat = dim is UsageDimension.Conversation or UsageDimension.Thread;
+        var repeated = chat ? null : visible.GroupBy(x => x.Title).Where(x => x.Count() > 1).Select(x => x.Key).ToHashSet();
         foreach (var (item, i, title) in visible)
         {
             var values = item.Report.Combined;
             var row = RankGrid();
             Put(row, 0, Text((i + 1).ToString("00"), 12, i < 3 ? "Accent" : "Secondary", true));
             string full = Display(item, dim, i, true);
-            var shown = title;
-            if (repeated.Contains(title))
-                shown = title != full ? full : title + " · " + (i + 1);
+            var shown = repeated?.Contains(title) == true ? full : title;
             var mark = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 12, 2) };
-            var name = Text(shown, 13, "Text", true, "RankName" + i);
+            var name = Text(shown, 13, "Text", true, "RankName" + i, wrap: chat);
             mark.Children.Add(name);
             var denominator = report.Combined.Value(_metric);
             double? part = denominator is > 0 && values.Value(_metric) is long v ? (double)v / denominator.Value : null;

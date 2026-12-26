@@ -114,8 +114,9 @@ internal sealed partial class AnalysisWindow : Window
             var token = _lifetime.Token;
             var result = await System.Threading.Tasks.Task.Run(() => ConversationIndex.ReadAsync(_home, token), token);
             if (_closed || _private) return;
+            var firstRead = _lastNames == DateTime.MinValue;
             _lastNames = DateTime.UtcNow;
-            if (result.Count == _names.Count && result.All(x => _names.TryGetValue(x.Key, out var prior) && prior == x.Value)) return;
+            if (!firstRead && result.Count == _names.Count && result.All(x => _names.TryGetValue(x.Key, out var prior) && prior == x.Value)) return;
             _names = result; Draw();
         }
         catch (OperationCanceledException) { }
