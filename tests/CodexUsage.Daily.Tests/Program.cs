@@ -291,6 +291,40 @@ Test("A recent observed ongoing turn has active time and no completed TPS", () =
 Test("An old unmatched start is not declared active", () => {
     var s = Sum([new MetadataEvent("root", now.AddHours(-1), false, null), new StartEvent("root", "stale", now.AddMinutes(-16))]); Equal(0, s.ActiveTurns, "stale start wrongly active"); Need(s.ActiveSeconds is null, "stale open interval was extended indefinitely");
 });
+Test("Long open work retains its confirmed prefix without counting unobserved idle time or revisions", () => {
+    var began = now.AddMinutes(-35);
+    var last = Usage("root", "long", "r2", b, now.AddMinutes(-7), 2, a + b);
+    StatsEvent[] events = [new MetadataEvent("root", began.AddMinutes(-1), false, null),
+        new StartEvent("root", "long", began), Usage("root", "long", "r1", a, began.AddMinutes(2)), last,
+        last with { Timestamp = now.AddSeconds(-1) }];
+    var open = Sum(events);
+    Near(28 * 60, open.ActiveSeconds, "only first occurrences bound the confirmed interval");
+    Equal(0, open.ActiveTurns, "work evidence alone cannot prove live activity");
+    Equal(2, open.RequestCount, "replayed request counted");
+    Need(open.ProcessingSeconds is null && open.AverageTps is null, "open work leaked into speed");
+    var finished = Sum(events.Append(new CompletionEvent("root", "long", now, 35 * 60000, 0)));
+    Near(35 * 60, finished.ActiveSeconds, "completion should replace the provisional interval");
+});
+Test("Confirmed long work clips at midnight and overlaps other chats only once", () => {
+    var midnight = new DateTimeOffset(2026, 10, 20, 0, 0, 0, zone.BaseUtcOffset);
+    StatsEvent[] events = [new MetadataEvent("root", midnight.AddHours(-1), false, null),
+        new StartEvent("root", "long", midnight.AddMinutes(-20)),
+        Usage("root", "long", "r1", a, midnight.AddMinutes(-1)),
+        Usage("root", "long", "r2", b, midnight.AddMinutes(5), 2, a + b)];
+    var result = Sum(events.Concat(Completed("other", "parallel", "r3", a, midnight.AddMinutes(3))));
+    Near(300, result.ActiveSeconds, "midnight clip or interval union failed");
+    Equal(300L, result.InputTokens, "yesterday's request leaked into today's totals");
+    Near(20, result.ProcessingSeconds, "unfinished turn changed the TPS denominator");
+});
+Test("Unreconciled, superseded or pre-start requests cannot extend old open turns", () => {
+    var began = now.AddMinutes(-35);
+    StatsEvent[] prefix = [new MetadataEvent("root", began.AddMinutes(-1), false, null), new StartEvent("root", "long", began)];
+    var request = Usage("root", "long", "r1", a, began.AddMinutes(1));
+    Need(Sum(prefix.Append(request with { TurnSnapshot = a + b })).ActiveSeconds is null, "unreconciled time");
+    Need(Sum(prefix.Append(request with { Timestamp = began.AddSeconds(-1) })).ActiveSeconds is null, "pre-start request");
+    Need(Sum(prefix.Append(request).Append(new StartEvent("root", "other", began.AddMinutes(5)))).ActiveSeconds is null,
+        "superseded start");
+});
 Test("An explicit abort ends observed interval and never enters completed TPS", () => {
     StatsEvent[] ev = [new MetadataEvent("root", now.AddHours(-1), false, null), new StartEvent("root", "aborted", now.AddSeconds(-20)), Usage("root", "aborted", "r", a, now.AddSeconds(-15)), new DailyTurnAbortedEvent("root", "aborted", now.AddSeconds(-10))]; var s = Sum(ev); Equal(0, s.ActiveTurns, "aborted turn still active"); Near(10, s.ActiveSeconds, "abort interval"); Need(s.AverageTps is null, "abort cannot enter completion TPS");
 });

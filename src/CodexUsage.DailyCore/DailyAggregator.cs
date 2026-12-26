@@ -316,13 +316,24 @@ public static class DailyAggregator
             }
             // The latest observed start may still indicate activity if the
             // only end was premature. A log start is not proof of liveness.
-            if (!endInOrder && explicitStart is { } currentStart && InDay(now) && now - currentStart <= RecentObservation
+            if (!endInOrder && explicitStart is { } currentStart && InDay(now)
                 && rawLastStarts.TryGetValue(turn.Session, out var rawLatest) && currentStart == rawLatest.At && turn.Key == rawLatest.Key)
             {
-                if (retiredClosures.Any(end => end.At >= currentStart)
-                    || historicalEndTimes.TryGetValue((turn.Session, turn.Key), out var pastEnd) && pastEnd >= currentStart)
+                var closed = retiredClosures.Any(end => end.At >= currentStart)
+                    || historicalEndTimes.TryGetValue((turn.Session, turn.Key), out var pastEnd) && pastEnd >= currentStart;
+                var isLatest = lastStarts.TryGetValue(turn.Session, out var latest)
+                    && currentStart == latest.At && turn.Key == latest.Key;
+                if (now - currentStart > RecentObservation)
+                {
+                    // A long turn can still have verifiable work after the live indicator expires.
+                    // Never extend it to now, a replay timestamp or the time of a later correction.
+                    if (isLatest && !closed && endAt is null && hasDailyUsage && balance == TurnBalance.Matched
+                        && turn.Requests.All(r => r.OccurredAt >= currentStart))
+                        AddInterval(currentStart, turn.Requests.Max(r => r.OccurredAt));
+                }
+                else if (closed)
                     Issue(DailyIssueCodes.HistoricalClosureMissing, "历史回合闭合依据缺失，活动状态无法确认");
-                else if (lastStarts.TryGetValue(turn.Session, out var latest) && currentStart == latest.At && turn.Key == latest.Key)
+                else if (isLatest)
                 {
                     coverageTurns?.Add((turn.Session, turn.Key));
                     active++;
