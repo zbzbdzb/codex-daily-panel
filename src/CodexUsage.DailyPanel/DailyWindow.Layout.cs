@@ -26,12 +26,13 @@ public sealed partial class DailyWindow
         body.Children.Add(BuildTrends());
 
         SetId(_tps, "AverageTps");
-        SetId(_processing, "ProcessingTime");
+        SetId(_workTime, "WorkTime");
         var speed = new WrapPanel();
         speed.Children.Add(_tps);
         _tpsUnit.Margin = new Thickness(5, 4, 0, 0);
         speed.Children.Add(_tpsUnit);
-        var timing = TwoColumns(Metric("SpeedLabel", speed, PanelIcons.Speed), Metric("NetTime", _processing, PanelIcons.Time));
+        var timing = TwoColumns(Metric("SpeedLabel", speed, PanelIcons.Speed),
+            Metric(_workTimeLabel, FitNumber(_workTime), PanelIcons.Time));
         timing.Margin = new Thickness(12, 12, 12, 12);
         body.Children.Add(timing);
         body.Children.Add(BuildWeeklyCard());
@@ -198,11 +199,12 @@ public sealed partial class DailyWindow
         detail.Children.Add(DetailRow("Cache", _cache));
         detail.Children.Add(DetailRow("Reasoning", _reasoning));
         detail.Children.Add(DetailRow("Uncached", _uncached));
-        detail.Children.Add(DetailRow("ActiveTime", _active));
+        SetId(_processing, "ProcessingTime");
+        detail.Children.Add(DetailRow("NetTime", _processing));
         detail.Children.Add(_counts);
         detail.Children.Add(_timing);
         detail.Children.Add(_zone);
-        foreach (var key in new[] { "Scope", "Subsets", "TpsExplanation", "TpsLimit" })
+        foreach (var key in new[] { "Scope", "Subsets", "WorkTimeHint", "TpsExplanation", "TpsLimit" })
         {
             var line = LocalLabel(key, 12);
             line.Margin = new Thickness(0, 8, 0, 0);
@@ -276,9 +278,11 @@ public sealed partial class DailyWindow
     }
 
     private FrameworkElement Metric(string key, FrameworkElement value, string? glyph, TextBlock? exact = null)
+        => Metric(LocalLabel(key, 12), value, glyph, exact);
+
+    private static FrameworkElement Metric(TextBlock label, FrameworkElement value, string? glyph, TextBlock? exact = null)
     {
         var panel = new StackPanel();
-        var label = LocalLabel(key, 12);
         panel.Children.Add(glyph is null ? label : WithIcon(PanelIcons.Glyph(glyph, 15, "Panel.Accent"), label));
         if (exact is null)
         {

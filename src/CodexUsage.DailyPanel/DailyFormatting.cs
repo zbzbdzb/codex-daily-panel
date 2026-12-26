@@ -71,7 +71,7 @@ internal static class DailyFormatting
         text.AppendLine("Net processing time: " + ExactDuration(value.ProcessingSeconds));
         text.AppendLine($"TPS coverage: {value.TimedTurnCount:N0} completed turns included; {value.ExcludedTimingTurnCount:N0} excluded");
         text.AppendLine("Excluded TTFT and tool wait union: " + ExactDuration(value.ExcludedWaitSeconds));
-        text.AppendLine("Active time (interval union): " + ExactDuration(value.ActiveSeconds));
+        text.AppendLine("Work time for the snapshot day (overlap counted once): " + ExactDuration(value.ActiveSeconds));
         text.AppendLine($"Chats: {value.ChatCount:N0}; turns: {value.TurnCount:N0}; active turns: {value.ActiveTurns:N0}; sources: {value.SourceCount:N0}");
         if (value.Weekly is { } weekly && double.IsFinite(weekly.UsedPercent) && weekly.UsedPercent is >= 0 and <= 100
             && (weekly.ResetsAt is null || weekly.ResetsAt > value.UpdatedAt))

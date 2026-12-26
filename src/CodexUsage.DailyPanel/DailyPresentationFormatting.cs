@@ -134,6 +134,9 @@ internal static class DailyPresentationFormatting
     internal static string DayAmount(UsageDay day, DailyStrings strings) =>
         day.RequestCount == 0 ? strings["NoRecord"] : Exact(day.Total, strings);
 
+    internal static string WorkTimeKey(DailyPresentationProjection view) =>
+        view.IsDifferentDay ? "WorkOnDate" : "WorkToday";
+
     internal static string Copy(DailyPresentationProjection view, DailyStrings strings, TimeZoneInfo zone, bool demo)
     {
         var value = view.Snapshot;
@@ -161,9 +164,10 @@ internal static class DailyPresentationFormatting
         Line("CachedInput", Exact(value.CachedInputTokens, strings)); Line("Cache", DailyFormatting.CacheRate(value.InputTokens, value.CachedInputTokens));
         Line("Uncached", Exact(DailyFormatting.Uncached(value.InputTokens, value.CachedInputTokens), strings)); Line("Reasoning", Exact(value.ReasoningTokens, strings));
         Line("Speed", DailyFormatting.Tps(value.AverageTps) is "—" ? strings["Unavailable"] : DailyFormatting.Tps(value.AverageTps) + " tok/s");
+        Line(WorkTimeKey(view), Seconds(value.ActiveSeconds, strings));
         Line("NetTime", Seconds(value.ProcessingSeconds, strings));
         text.AppendLine(strings.Format("Coverage", value.TimedTurnCount, value.ExcludedTimingTurnCount));
-        Line("WaitUnion", Seconds(value.ExcludedWaitSeconds, strings)); Line("ActiveTime", Seconds(value.ActiveSeconds, strings));
+        Line("WaitUnion", Seconds(value.ExcludedWaitSeconds, strings));
         Line("Chats", Exact(value.ChatCount, strings)); Line("Turns", Exact(value.TurnCount, strings));
         Line("ActiveTurns", Exact(view.DisplayActiveTurns, strings)); Line("Sources", Exact(value.SourceCount, strings));
         if (view.DisplayWeekly is { } weekly && double.IsFinite(weekly.UsedPercent) && weekly.UsedPercent is >= 0 and <= 100)

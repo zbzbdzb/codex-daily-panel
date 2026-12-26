@@ -31,6 +31,41 @@ internal static partial class Program
         TestUsageMarks();
         TestPanelActions();
         TestLoginStartup();
+        Test("work time on the main card includes waiting and leaves the TPS denominator in details", window =>
+        {
+            Configure(window, "Dark", "ZhCN");
+            var reading = Fixture() with { ActiveSeconds = 7384.25, ProcessingSeconds = 1221, AverageTps = 16.5 };
+            window.SetState(new() { Snapshot = reading }, Now, Zone);
+            window.UpdateLayout();
+            Require(Texts(window).Contains("今日工作总时长") && !Texts(window).Contains("净处理时间"),
+                "Headline still presents net processing time");
+            var duration = ById<TextBlock>(window, "WorkTime");
+            Require(duration.Text == "2h 03m 04s" && ById<TextBlock>(window, "AverageTps").Text == "16.50",
+                "Work time must use the interval union without changing TPS");
+            Require(duration.ToolTip?.ToString()?.Contains("7,384.25 秒") == true &&
+                AutomationProperties.GetName(duration).Contains("今日工作总时长"), "Wrong seconds or accessible label");
+            Require(window.CopyText.Contains("今日工作总时长: 7,384.25 秒") &&
+                window.CopyText.Contains("净处理时间: 1,221.00 秒"), "Copy conflated the two durations");
+            ById<Expander>(window, "StatisticsDetails").IsExpanded = true;
+            window.UpdateLayout();
+            Require(ById<TextBlock>(window, "ProcessingTime").Text == "20m 21s", "Details lost the net time");
+            Configure(window, "Light", "EnUS");
+            Require(window.CopyText.Contains("Today's work time: 7,384.25 seconds") && Texts(window).Contains("Today's work time"),
+                "Language change did not update elapsed work");
+        });
+        Test("missing work time stays unknown and a paused yesterday is never presented as today", window =>
+        {
+            Configure(window, "Light", "ZhCN");
+            window.SetState(new() { Snapshot = Fixture() with { ActiveSeconds = null } }, Now, Zone);
+            Require(Texts(window).Contains("今日工作总时长") && ById<TextBlock>(window, "WorkTime").Text == "—",
+                "Missing interval evidence was replaced by net seconds");
+            window.SetState(new() { Snapshot = Fixture() with { ActiveSeconds = 0, ProcessingSeconds = null } }, Now, Zone);
+            Require(ById<TextBlock>(window, "WorkTime").Text == "0.0s", "Known zero lost");
+            window.SetState(new() { Snapshot = Fixture(), IsPaused = true }, Now.AddDays(1), Zone);
+            Require(Texts(window).Contains("当日工作总时长") && !Texts(window).Contains("今日工作总时长") &&
+                window.CopyText.Contains("当日工作总时长: 10.00 秒") && !window.CopyText.Contains("今日工作总时长"),
+                "Yesterday's duration leaked into today");
+        });
         Test("demo projects the same day and total as its synthetic history", window =>
         {
             var demo = CodexUsage.DailyPanel.Program.DemoSnapshot();

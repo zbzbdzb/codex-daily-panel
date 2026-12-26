@@ -23,9 +23,10 @@ public sealed partial class DailyWindow : Window
     private readonly TextBlock _total = Label("—", 32, true), _input = Label("—", 22, true), _output = Label("—", 22, true);
     private readonly TextBlock _totalExact = Label("", 12), _inputExact = Label("", 12), _outputExact = Label("", 12);
     private readonly TextBlock _requestCoverage = Label("", 12);
-    private readonly TextBlock _tps = Label("—", 22, true), _processing = Label("—", 22, true);
+    private readonly TextBlock _tps = Label("—", 22, true), _workTime = Label("—", 22, true);
+    private readonly TextBlock _workTimeLabel = Label("", 12);
     private readonly TextBlock _weekly = Label("", 16, true), _weeklyObserved = Label("", 12), _weeklyReset = Label("", 12);
-    private readonly TextBlock _cache = Label("", 14), _reasoning = Label("", 14), _uncached = Label("", 14), _active = Label("", 14);
+    private readonly TextBlock _cache = Label("", 14), _reasoning = Label("", 14), _uncached = Label("", 14), _processing = Label("", 14);
     private readonly TextBlock _counts = Label("", 12), _timing = Label("", 12), _note = Label("", 12), _updated = Label("", 11);
     private readonly TextBlock _copyLabel = Label("", 14, true);
     private readonly Button _copyButton, _refreshButton;
@@ -152,13 +153,19 @@ public sealed partial class DailyWindow : Window
         RenderUsageChange(view);
         RenderTrends(view);
         Tokens(_input, _inputExact, value?.InputTokens); Tokens(_output, _outputExact, value?.OutputTokens);
-        _tps.Text = DailyFormatting.Tps(value?.AverageTps); _processing.Text = DailyFormatting.Duration(value?.ProcessingSeconds);
+        _tps.Text = DailyFormatting.Tps(value?.AverageTps);
         _tpsUnit.Visibility = _tps.Text == "—" ? Visibility.Collapsed : Visibility.Visible;
+        _workTimeLabel.Text = _strings[DailyPresentationFormatting.WorkTimeKey(view)];
+        _workTime.Text = DailyFormatting.Duration(value?.ActiveSeconds);
+        _workTime.ToolTip = DailyPresentationFormatting.Seconds(value?.ActiveSeconds, _strings)
+            + Environment.NewLine + _strings["WorkTimeHint"];
+        AutomationProperties.SetName(_workTime, _workTimeLabel.Text + " · " + _workTime.Text);
+        AutomationProperties.SetHelpText(_workTime, _strings["WorkTimeHint"]);
+        _processing.Text = DailyFormatting.Duration(value?.ProcessingSeconds);
         _processing.ToolTip = DailyPresentationFormatting.Seconds(value?.ProcessingSeconds, _strings);
         _cache.Text = DailyFormatting.CacheRate(value?.InputTokens, value?.CachedInputTokens);
         _reasoning.Text = DailyPresentationFormatting.Exact(value?.ReasoningTokens, _strings);
         _uncached.Text = DailyPresentationFormatting.Exact(DailyFormatting.Uncached(value?.InputTokens, value?.CachedInputTokens), _strings);
-        _active.Text = DailyFormatting.Duration(value?.ActiveSeconds);
         var chats = DailyPresentationFormatting.Exact(value?.ChatCount, _strings);
         var turns = DailyPresentationFormatting.Exact(value?.TurnCount, _strings);
         var activeTurns = DailyPresentationFormatting.Exact(view.DisplayActiveTurns, _strings);
