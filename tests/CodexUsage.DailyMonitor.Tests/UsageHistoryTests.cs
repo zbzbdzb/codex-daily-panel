@@ -34,6 +34,38 @@ internal static class UsageHistoryTests
         try
         {
             var before = now.AddHours(-8).AddTicks(-1);
+            // Windows can keep yesterday's file time while a writer appends today's work.
+            var staleHome = home.CreateSubdirectory("file-time");
+            var staleDir = staleHome.CreateSubdirectory("sessions");
+            var localMidnight = before.AddTicks(1);
+            string Start(string key, DateTimeOffset at) => Row("event_msg", at, new { type = "task_started", turn_id = key });
+            string End(string key, DateTimeOffset at) => Row("event_msg", at, new { type = "task_complete", turn_id = key });
+            var staleFile = Write(staleDir, "stale", Meta() + Start("cross", localMidnight.AddMinutes(-10))
+                + Usage("cross", localMidnight.AddMinutes(4), 20) + End("cross", localMidnight.AddMinutes(5))
+                + Start("next", localMidnight.AddHours(1)) + End("next", localMidnight.AddHours(1).AddSeconds(17)), before);
+            using (var stale = new SessionLogMonitor(staleHome.FullName, zone))
+            {
+                var first = await stale.ReadSnapshotAsync(now);
+                Check(first.ActiveSeconds == 317 && first.RequestCount == 1 && first.InputTokens == 20,
+                    "Yesterday's file time dropped today's crossing or completed work");
+                var unchanged = await stale.ReadSnapshotAsync(now.AddSeconds(1));
+                Check(unchanged.ActiveSeconds == 317 && unchanged.RequestCount == 1 && unchanged.History?.HasGaps == false,
+                    "Promotion replayed a request or lost evidence");
+                File.AppendAllText(staleFile, Start("later", now.AddMinutes(-35)) + Usage("later", now.AddMinutes(-5), 7));
+                File.SetLastWriteTimeUtc(staleFile, before.UtcDateTime);
+                var updated = await stale.ReadSnapshotAsync(now.AddSeconds(2));
+                Check(updated.ActiveSeconds == 2117 && updated.RequestCount == 2 && updated.InputTokens == 27,
+                    "A resumed writer with stale file time did not update long work");
+            }
+            Write(staleDir, "stale-abort", Meta("abort") + Start("stop", before.AddMinutes(-1))
+                + Row("event_msg", localMidnight.AddMinutes(6), new { type = "turn_aborted", turn_id = "stop" }), before);
+            using (var stale = new SessionLogMonitor(staleHome.FullName, zone))
+            {
+                var interrupted = await stale.ReadSnapshotAsync(now.AddSeconds(3));
+                Check(interrupted.ActiveSeconds == 2177 && interrupted.RequestCount == 2,
+                    "A midnight-spanning abort without today's usage should contribute its non-overlapping minute");
+            }
+            Console.WriteLine("PASS: event time recovers work from a file with stale last-write metadata");
             var yesterday = Meta() + Usage("y", before, 9);
             Write(archived, "old", yesterday, before);
             Write(archived, "mirror", yesterday, before);

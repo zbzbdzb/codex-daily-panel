@@ -155,7 +155,8 @@ public sealed class SessionLogMonitor : IDisposable
             var historyStart = _includeHistory ? DailyAggregator.DayBoundary(UsageHistory.Start(day), _zone).UtcDateTime : midnight;
             var older = new List<string>();
             var paths = Discover(midnight, historyStart, older, cancellationToken, out var discoveryPartial, out var directoryFound);
-            if (_includeHistory && await _history.UpdateAsync(older, cancellationToken).ConfigureAwait(false)) unchanged = false;
+            if (_includeHistory && await _history.UpdateAsync(older, midnight, paths, cancellationToken).ConfigureAwait(false))
+                unchanged = false;
             cancellationToken.ThrowIfCancellationRequested();
             var retained = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var removed = _sources.Keys.Where(path => !retained.Contains(path)).ToArray();

@@ -5,11 +5,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CodexUsage.Core;
+using CodexUsage.Daily;
 
 namespace CodexUsage.DailyPanel;
 
-// Historical files need identity and usage only. Live files are read once by
-// SessionLogMonitor and participate in the same reconciliation, even if resumed.
+// Keep historical identity and usage, but promote files with current events
+// to the full reader even when an open writer has not updated the file time.
 internal sealed class HistorySources : IDisposable
 {
     private readonly Dictionary<string, Archive> _archives = new(StringComparer.OrdinalIgnoreCase);
@@ -42,7 +43,8 @@ internal sealed class HistorySources : IDisposable
         }
     }
 
-    internal async Task<bool> UpdateAsync(List<string> paths, CancellationToken token)
+    internal async Task<bool> UpdateAsync(List<string> paths, DateTime midnightUtc, List<string> livePaths,
+        CancellationToken token)
     {
         var changed = false;
         var retained = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -64,6 +66,14 @@ internal sealed class HistorySources : IDisposable
                 changed = true;
             }
             changed |= await file.ReadAsync(token).ConfigureAwait(false);
+            if (file.LatestTurnUtc < midnightUtc) continue;
+            // Hand off before the live pass. Reconcile checks that the new reader
+            // actually recovered the archived identities, including earlier days.
+            Retire(file);
+            file.Dispose();
+            _archives.Remove(path);
+            livePaths.Add(path);
+            changed = true;
         }
         return changed;
     }
@@ -84,6 +94,7 @@ internal sealed class HistorySources : IDisposable
         private bool _malformed;
         internal List<StatsEvent> Events { get; } = [];
         internal bool Incomplete { get; private set; }
+        internal DateTime LatestTurnUtc { get; private set; }
 
         internal Archive(string path, Action<Archive> retire)
         {
@@ -94,6 +105,7 @@ internal sealed class HistorySources : IDisposable
             {
                 retire(this);
                 Events.Clear();
+                LatestTurnUtc = default;
                 _context = new(key);
                 _malformed = false;
             };
@@ -104,7 +116,24 @@ internal sealed class HistorySources : IDisposable
             var parsed = _parser.Parse(line, _context);
             _malformed |= parsed.Malformed || parsed.Unsupported;
             foreach (var item in parsed.Events)
+            {
                 if (item is MetadataEvent or UsageEvent { Legacy: false }) Events.Add(item);
+                if (item is StartEvent or CompletionEvent or UsageEvent { Legacy: false })
+                    Observe(item.Timestamp);
+            }
+            // An abort alone can end yesterday's work after midnight. The core
+            // parser doesn't emit it. Use the live parser only for candidate rows.
+            if (line.Contains("_aborted", StringComparison.Ordinal))
+            {
+                var parser = new DailyToolTimingParser(_context.SessionKey);
+                foreach (var item in parser.Parse(line, parsed.Events, _context.SessionKey, out _))
+                    if (item is DailyTurnAbortedEvent) Observe(item.Timestamp);
+            }
+        }
+
+        private void Observe(DateTimeOffset time)
+        {
+            if (time.UtcDateTime > LatestTurnUtc) LatestTurnUtc = time.UtcDateTime;
         }
 
         internal async Task<bool> ReadAsync(CancellationToken token)
