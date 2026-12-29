@@ -1,4 +1,4 @@
-# CodexDaily v0.3.0 使用说明
+# CodexDaily v0.3.1 使用说明
 
 CodexDaily 在 Windows x64 托盘中显示本机 Codex 的今日用量。解压完整目录，双击 `CodexDaily.exe`，再点击通知区域的蓝底白色柱状图。找不到时，展开任务栏的 **∧** 隐藏图标区，或在解压目录的 PowerShell 中运行以下命令。
 

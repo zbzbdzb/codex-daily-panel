@@ -2,7 +2,9 @@
 
 在 Windows 托盘里看今天的 Codex 用量。在开始一段工作前点一下**记下当前值**，回来就能看到这段时间输入、输出和总 token 各变了多少。
 
-本分支的 v0.3.0 增加了**用量分析**。从托盘或面板进入，可看主会话、子代理和去重合计，查看每天的缓存输入和非缓存输入，按对话、项目、模型找出用量最高的任务。请用 `--version` 核实正在运行的版本。
+v0.3.1 降低了托盘常驻时的内存占用。主面板会在首次打开时创建，登录后仍然静默启动。请用 `--version` 核实版本。
+
+从托盘或面板进入**用量分析**，可看主会话、子代理和去重合计，查看每天的缓存输入和非缓存输入，按对话、项目、模型找出用量最高的任务。
 
 [下载 Windows x64 便携版](https://github.com/zbzbdzb/codex-daily-panel/releases)　·　[使用说明](docs/daily-panel-usage.md)　·　[English quick start](docs/daily-panel-usage.md#english-quick-start)
 
