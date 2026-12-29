@@ -24,6 +24,7 @@ internal static class MemoryTests
     public static async Task RunAsync()
     {
         EvidenceRoundTrip();
+        PackedCounters();
         TimingIdentity();
         InvalidFieldNames();
         await LargeMessages();
@@ -31,6 +32,34 @@ internal static class MemoryTests
         await NestedBodies();
         await QuotaBurst();
         await RetainedEvidence();
+    }
+
+    private static void PackedCounters()
+    {
+        const int count = 2048;
+        var buffer = new DailyEvidenceBuffer();
+        static TokenVector Values(int n) => new(2048L * n, 1024L * n, 64L * n, 16L * n, 2112L * n);
+        for (int i = 1; i <= count; i++)
+        {
+            var snapshot = Values(i);
+            buffer.Add(new(new UsageEvent("session", "turn", "turn", EventParser.Key("request", i.ToString()),
+                Now.AddMilliseconds(i), i, Values(1), snapshot, snapshot), Hint: new(EventParser.Key("response", i.ToString()), "model")));
+        }
+        buffer.ReleaseRows();
+        long bytes = buffer.PackedPayloadBytes;
+        // Keep both 32-byte identities. Budget at most 24 more bytes per
+        // request on average for the repeated counters and scope fields.
+        if (bytes < count * 64 || bytes > count * 88)
+            throw new InvalidOperationException($"Repeated counters and their identities took {bytes} bytes.");
+        for (int i = 1; i <= count; i++)
+        {
+            var fact = buffer.Rows[i - 1];
+            if (fact.Event is not UsageEvent u || u.ThreadSnapshot != Values(i) || u.TurnSnapshot != Values(i)
+                || u.Usage != Values(1) || u.RequestKey != EventParser.Key("request", i.ToString())
+                || fact.Hint.Response != EventParser.Key("response", i.ToString()) || u.Timestamp != Now.AddMilliseconds(i))
+                throw new InvalidOperationException($"Packed request {i} changed.");
+        }
+        Console.WriteLine($"PASS: {count} repeated counter rows and two full identities each use {bytes} packed bytes");
     }
 
     private static void InvalidFieldNames()

@@ -20,6 +20,7 @@ internal static partial class Program
         {
             var app = Application.Current;
             var original = app.MainWindow;
+            var rendering = System.Windows.Media.RenderOptions.ProcessRenderMode;
             var anchor = new TrayPopupAnchor(new(-12020, -12050), new(-13800, -13040, 1800, 1040), 96);
             var settings = new PanelSettingsResult(new PanelSettings(Language: LanguagePreference.EnUS));
             try
@@ -39,6 +40,8 @@ internal static partial class Program
                     {
                         controller.RequestShow();
                         PumpUntil(() => app.Windows.Count == count + 1 && app.MainWindow.IsVisible, "Missing first popup");
+                        Require(System.Windows.Media.RenderOptions.ProcessRenderMode == System.Windows.Interop.RenderMode.SoftwareOnly,
+                            "The tray retained hardware graphics resources for a static popup.");
                         var popup = (DailyWindow)app.MainWindow;
                         Require(popup != host && popup.CopyText.Contains("140") && reads == 1,
                             "The first popup lost its reading or reread the log.");
@@ -52,7 +55,11 @@ internal static partial class Program
                     Require(app.Windows.Count == count && !GetControllerTray(controller).Visible, "Tray exit leaked a window.");
                 }
             }
-            finally { app.MainWindow = original; }
+            finally
+            {
+                app.MainWindow = original;
+                System.Windows.Media.RenderOptions.ProcessRenderMode = rendering;
+            }
         });
         Test("activation follows the current display even after a previous tray press", window =>
         {

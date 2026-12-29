@@ -112,11 +112,21 @@ internal sealed class DailyController : IDisposable
     private DailyWindow EnsureWindow()
     {
         if (_window is not null) return _window;
+        PrepareTrayRendering();
         var window = new DailyWindow();
         AttachWindow(window);
         _app.MainWindow = window;
         window.SetState(_state, DateTimeOffset.Now, TimeZoneInfo.Local);
         return window;
+    }
+
+    private void PrepareTrayRendering()
+    {
+        // The small static surfaces otherwise keep a graphics device resident
+        // long after the popup has been hidden. This affects only this process.
+        // Leave standalone windows alone and defer WPF until the first open.
+        if (_window is null && _analysis is null)
+            System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
     }
 
     private void AttachWindow(DailyWindow window)
@@ -323,6 +333,7 @@ internal sealed class DailyController : IDisposable
             if (_exiting) return;
             if (_analysis is null)
             {
+                PrepareTrayRendering();
                 var rules = _settingsStore is null || _demo || Standalone
                     ? null : new ProjectMappings(_settingsStore.DirectoryPath);
                 var panel = new AnalysisWindow(_home, _settings, rules, _demo);

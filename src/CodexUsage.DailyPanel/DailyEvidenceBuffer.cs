@@ -1,6 +1,8 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using CodexUsage.Core;
 using CodexUsage.Daily;
@@ -19,6 +21,15 @@ internal sealed class DailyEvidenceBuffer
     private int _count;
 
     internal int Count => _rows?.Count ?? _count;
+    internal long PackedPayloadBytes
+    {
+        get
+        {
+            long total = 0;
+            foreach (var page in _pages) total += page.PayloadBytes;
+            return total;
+        }
+    }
     internal List<DailySourceEvidence> Rows => _rows ??= Expand();
 
     internal int HintCount { get; private set; }
@@ -87,12 +98,18 @@ internal sealed class DailyEvidenceBuffer
     {
         private enum Kind : byte { Other, Usage, Inferred, Tool }
         private readonly byte[] _data;
+        private readonly int _expandedLength;
+        private readonly byte[] _identities;
+        internal int PayloadBytes => _data.Length + _identities.Length;
         private readonly string[] _names;
         private readonly DailySourceEvidence[] _other;
 
         internal Page(List<DailySourceEvidence> rows, int start)
         {
-            using var stream = new MemoryStream(PageSize * 112);
+            // Repeated fields compress well. Full-width hashes do not, and
+            // timing evidence may reference them after decoding has finished.
+            using var stream = new MemoryStream(PageSize * 48);
+            using var identities = new MemoryStream(PageSize * 64);
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
             var names = new Dictionary<string, int>(StringComparer.Ordinal);
             var calls = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -131,7 +148,8 @@ internal sealed class DailyEvidenceBuffer
                         break;
                 }
             }
-            _data = stream.ToArray();
+            _data = Pack(stream.GetBuffer().AsSpan(0, (int)stream.Length), out _expandedLength);
+            _identities = identities.ToArray();
             _names = new string[names.Count];
             foreach (var (text, index) in names) _names[index - 1] = text;
             _other = other.ToArray();
@@ -150,7 +168,7 @@ internal sealed class DailyEvidenceBuffer
                 if (value.Length != 64 || Convert.FromHexString(value, bytes, out _, out var written)
                     != System.Buffers.OperationStatus.Done || written != bytes.Length)
                     throw new InvalidDataException("Unexpected internal identity.");
-                writer.Write(bytes);
+                identities.Write(bytes);
             }
             // Calls and results normally share an identity within one page.
             // 0 introduces a new digest (including null), positive values
@@ -192,11 +210,39 @@ internal sealed class DailyEvidenceBuffer
             }
         }
 
+        private static byte[] Pack(ReadOnlySpan<byte> values, out int expandedLength)
+        {
+            expandedLength = 0;
+            if (values.Length < 2048) return values.ToArray();
+            var scratch = ArrayPool<byte>.Shared.Rent(values.Length);
+            try
+            {
+                if (!BrotliEncoder.TryCompress(values, scratch, out int used, quality: 2, window: 16)
+                    || used >= values.Length - values.Length / 8) return values.ToArray();
+                expandedLength = values.Length;
+                return scratch.AsSpan(0, used).ToArray();
+            }
+            finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+        }
+
         internal void Read(List<DailySourceEvidence> result)
         {
-            using var stream = new MemoryStream(_data, writable: false);
+            if (_expandedLength == 0) { Decode(result, _data, _data.Length); return; }
+            var scratch = ArrayPool<byte>.Shared.Rent(_expandedLength);
+            try
+            {
+                if (!BrotliDecoder.TryDecompress(_data, scratch, out int size) || size != _expandedLength)
+                    throw new InvalidDataException("Invalid evidence page.");
+                Decode(result, scratch, size);
+            }
+            finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+        }
+
+        private void Decode(List<DailySourceEvidence> result, byte[] values, int length)
+        {
+            using var stream = new MemoryStream(values, 0, length, writable: false);
             using var reader = new BinaryReader(stream);
-            int other = 0;
+            int other = 0, identityOffset = 0;
             var calls = new List<string>();
             DateTimeOffset time = default, startTime = default;
             while (stream.Position < stream.Length)
@@ -227,13 +273,15 @@ internal sealed class DailyEvidenceBuffer
                     default: throw new InvalidDataException("Invalid evidence kind.");
                 }
             }
+            if (identityOffset != _identities.Length || other != _other.Length)
+                throw new InvalidDataException("Incomplete evidence page.");
 
             string? Name() => reader.Read7BitEncodedInt() is var id && id != 0 ? _names[id - 1] : null;
             ReadOnlyMemory<byte> DigestBytes()
             {
                 if (!reader.ReadBoolean()) return default;
-                var bytes = _data.AsMemory((int)stream.Position, 32);
-                stream.Position += bytes.Length;
+                var bytes = _identities.AsMemory(identityOffset, 32);
+                identityOffset += bytes.Length;
                 return bytes;
             }
             string? Digest() => DigestBytes() is { IsEmpty: false } bytes ? Convert.ToHexString(bytes.Span) : null;
