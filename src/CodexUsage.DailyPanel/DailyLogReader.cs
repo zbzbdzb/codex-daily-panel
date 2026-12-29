@@ -108,7 +108,8 @@ internal sealed class DailyLogReader : IDisposable
         if (Offset >= stamp.Bytes && !Proves(stamp) && _coverageAttempts.Add(stamp)) _pendingCoverageReplays.Add(stamp);
     }
 
-    public async Task<DailyReadBatchResult> ReadAvailableAsync(Action<string> onCompleteLine, CancellationToken cancellationToken = default)
+    public async Task<DailyReadBatchResult> ReadAvailableAsync(Action<string> onCompleteLine, CancellationToken cancellationToken = default,
+        Func<ReadOnlyMemory<byte>, int, bool>? projectBody = null)
     {
         ArgumentNullException.ThrowIfNull(onCompleteLine);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -133,6 +134,11 @@ internal sealed class DailyLogReader : IDisposable
                 try { onCompleteLine(line); }
                 catch { callbackFailed = true; throw; }
             };
+            bool Project(ReadOnlyMemory<byte> bytes, int chars)
+            {
+                try { return projectBody!(bytes, chars); }
+                catch { callbackFailed = true; throw; }
+            }
             try
             {
                 try
@@ -184,7 +190,8 @@ internal sealed class DailyLogReader : IDisposable
                             int read = await stream.ReadAsync(chunk.AsMemory(0, (int)Math.Min(ChunkBytes, ReadBudgetBytes - bytesRead)), cancellationToken).ConfigureAwait(false);
                             if (read == 0)
                                 break;
-                            Consume(chunk.AsSpan(0, read), deliver, cancellationToken, ref bytesRead, ref linesRead, ref invalidUtf8, ref oversizedLine, ref timingUnavailable);
+                            Consume(chunk.AsSpan(0, read), deliver, projectBody is null ? null : Project,
+                                cancellationToken, ref bytesRead, ref linesRead, ref invalidUtf8, ref oversizedLine, ref timingUnavailable);
                         }
                         readSucceeded = true;
                     }
@@ -306,7 +313,8 @@ internal sealed class DailyLogReader : IDisposable
             pending.InvalidUtf8 || current.InvalidUtf8, pending.OversizedLine || current.OversizedLine,
             current.HasMore, current.WaitingForCompleteLine, pending.TimingUnavailable || current.TimingUnavailable);
 
-    private void Consume(ReadOnlySpan<byte> bytes, Action<string> onCompleteLine, CancellationToken cancellationToken, ref long bytesRead, ref int linesRead, ref bool invalidUtf8, ref bool oversizedLine, ref bool timingUnavailable)
+    private void Consume(ReadOnlySpan<byte> bytes, Action<string> onCompleteLine, Func<ReadOnlyMemory<byte>, int, bool>? projectBody,
+        CancellationToken cancellationToken, ref long bytesRead, ref int linesRead, ref bool invalidUtf8, ref bool oversizedLine, ref bool timingUnavailable)
     {
         while (!bytes.IsEmpty)
         {
@@ -338,16 +346,29 @@ internal sealed class DailyLogReader : IDisposable
             if (length > 0 && _line[length - 1] == (byte)'\r')
                 length--;
             int start = _firstLine && length >= 3 && _line[0] == 0xEF && _line[1] == 0xBB && _line[2] == 0xBF ? 3 : 0;
-            string? line;
-            try { line = StrictUtf8.GetString(_line, start, length - start); }
-            catch (DecoderFallbackException) { invalidUtf8 = true; line = null; }
-            _line.AsSpan(0, _lineLength).Clear();
-            _lineLength = 0;
-            _firstLine = false;
-            if (line is not null)
+            // The synchronous projector can inspect a validated UTF-8 row in place.
+            // Neither the reader nor a failed callback may retain a completed body.
+            try
             {
+                var row = _line.AsMemory(start, length - start);
+                if (projectBody is not null && row.Length >= 512)
+                {
+                    int chars;
+                    try { chars = StrictUtf8.GetCharCount(row.Span); }
+                    catch (DecoderFallbackException) { invalidUtf8 = true; continue; }
+                    if (projectBody(row, chars)) { linesRead++; continue; }
+                }
+                string line;
+                try { line = StrictUtf8.GetString(row.Span); }
+                catch (DecoderFallbackException) { invalidUtf8 = true; continue; }
                 onCompleteLine(line);
                 linesRead++;
+            }
+            finally
+            {
+                _line.AsSpan(0, _lineLength).Clear();
+                _lineLength = 0;
+                _firstLine = false;
             }
         }
     }
@@ -383,7 +404,8 @@ internal sealed class DailyLogReader : IDisposable
             _oversizedEnvelope.Append(bytes);
             _line.AsSpan().Clear();
             _lineLength = 0;
-            _line = [];
+            // The next row of the same backlog can reuse this cleared array.
+            // The EOF path releases it even when the oversized row is unfinished.
             return;
         }
         int needed = _lineLength + bytes.Length;

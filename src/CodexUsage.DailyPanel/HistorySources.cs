@@ -19,6 +19,16 @@ internal sealed class HistorySources : IDisposable
     internal bool Incomplete => _unknownLoss || _missing.Count > 0 || _archives.Values.Any(x => x.Incomplete);
     private IEnumerable<StatsEvent> Current => _archives.Values.SelectMany(x => x.Events);
     internal IEnumerable<UsageLabels> Labels => _archives.Values.Select(x => x.Labels);
+    internal int HintCount => _archives.Values.Sum(x => x.Buffer.HintCount);
+    internal int EventCount => _archives.Values.Sum(x => x.Buffer.Count);
+    internal void AddHints(UsageLabels target)
+    {
+        foreach (var archive in _archives.Values) archive.Buffer.AddHints(target);
+    }
+    internal void ReleaseRows()
+    {
+        foreach (var archive in _archives.Values) archive.Buffer.ReleaseRows();
+    }
     internal IEnumerable<StatsEvent> Events => Current.Concat(_missing.Where(e => e is MetadataEvent { IsChild: true }));
 
     private void Retire(Archive archive)
@@ -93,7 +103,8 @@ internal sealed class HistorySources : IDisposable
         private readonly EventParser _parser = new();
         private SourceContext _context;
         private bool _malformed;
-        internal List<StatsEvent> Events { get; } = [];
+        internal DailyEvidenceBuffer Buffer { get; } = new();
+        internal IEnumerable<StatsEvent> Events => Buffer.Rows.Select(x => x.Event);
         internal UsageLabels Labels { get; private set; } = new();
         internal bool Incomplete { get; private set; }
         internal DateTime LatestTurnUtc { get; private set; }
@@ -106,7 +117,7 @@ internal sealed class HistorySources : IDisposable
             _reader.ResetDetected += () =>
             {
                 retire(this);
-                Events.Clear();
+                Buffer.Clear();
                 LatestTurnUtc = default;
                 Labels = new();
                 _context = new(key);
@@ -114,14 +125,17 @@ internal sealed class HistorySources : IDisposable
             };
         }
 
+        private bool ProjectBody(ReadOnlyMemory<byte> bytes, int chars) =>
+            DailyToolTimingParser.TryProjectBody(bytes, Labels, null, out _);
+
         private void AddLine(string line)
         {
             var parsed = _parser.Parse(line, _context);
-            Labels.Read(line, parsed);
+            var hint = Labels.Read(line, parsed);
             _malformed |= parsed.Malformed || parsed.Unsupported;
             foreach (var item in parsed.Events)
             {
-                if (item is MetadataEvent or UsageEvent { Legacy: false }) Events.Add(item);
+                if (item is MetadataEvent or UsageEvent { Legacy: false }) Buffer.Add(new(item, Hint: hint));
                 if (item is StartEvent or CompletionEvent or UsageEvent { Legacy: false })
                     Observe(item.Timestamp);
             }
@@ -149,7 +163,7 @@ internal sealed class HistorySources : IDisposable
             {
                 while (true)
                 {
-                    var batch = await _reader.ReadAvailableAsync(AddLine, token).ConfigureAwait(false);
+                    var batch = await _reader.ReadAvailableAsync(AddLine, token, ProjectBody).ConfigureAwait(false);
                     changed |= batch.BytesRead > 0 || batch.ResetDetected;
                     _malformed |= batch.InvalidUtf8 || batch.OversizedLine;
                     Incomplete = _malformed || batch.Missing || batch.AccessDenied || batch.WaitingForCompleteLine || batch.HasMore;

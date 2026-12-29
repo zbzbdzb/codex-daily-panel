@@ -42,7 +42,9 @@ public static partial class DailyAggregator
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(zone);
-        var rows = events.ToArray();
+        // The monitor supplies a private list sized from its page counts. Avoid
+        // going through a second, pooled copy of an entire month's event stream.
+        var rows = events as List<StatsEvent> ?? new List<StatsEvent>(events);
         var issues = new HashSet<string>(StringComparer.Ordinal);
         var diagnostics = new Dictionary<string, DailyIssue>(StringComparer.Ordinal);
         void Issue(string code, string compatibilityReason)
@@ -81,13 +83,32 @@ public static partial class DailyAggregator
         if (rows.Any(x => x is not MetadataEvent && x is not QuotaEvent && Relevant(x)
             && !roots.Contains(x.SessionKey) && !children.Contains(x.SessionKey) && !metadataConflicts.Contains(x.SessionKey)))
             Issue(DailyIssueCodes.MetadataMissing, "缺少会话元数据，无法确认根会话范围");
-        var usable = rows.Where(Root).Where(x => x is not MetadataEvent && x is not QuotaEvent).ToArray();
-        if (usable.Any(x => x.Timestamp == DateTimeOffset.MinValue)) Issue(DailyIssueCodes.TimestampMissing, "统计事件缺少时间");
-        if (usable.Any(x => x.Timestamp > now && InDay(x.Timestamp))) Issue(DailyIssueCodes.TimestampFuture, "统计事件时间超前");
-        var observed = usable.Where(x => x.Timestamp != DateTimeOffset.MinValue && x.Timestamp <= now).ToArray();
-        var today = observed.Where(x => InDay(x.Timestamp)).ToArray();
-
-        var modern = usable.OfType<UsageEvent>().Where(x => !x.Legacy).ToArray();
+        // Keep the full request/tool history, but only observed lifecycle rows
+        // are used by the activity calculation. A late revision belongs to the
+        // original request day; its arrival must never create a new chat.
+        var modern = new List<UsageEvent>(rows.Count(x => x is UsageEvent { Legacy: false }));
+        var toolRows = new List<DailyToolEvent>(rows.Count(x => x is DailyToolEvent));
+        var timingUnavailable = new HashSet<DailyTimingUnavailableEvent>();
+        var observed = new List<StatsEvent>();
+        var dailyObservations = new List<StatsEvent>();
+        bool missingTime = false, future = false;
+        foreach (var row in rows)
+        {
+            if (row is MetadataEvent or QuotaEvent || !Root(row)) continue;
+            missingTime |= row.Timestamp == DateTimeOffset.MinValue;
+            future |= row.Timestamp > now && InDay(row.Timestamp);
+            switch (row)
+            {
+                case UsageEvent { Legacy: false } request: modern.Add(request); continue;
+                case DailyToolEvent tool: toolRows.Add(tool); continue;
+                case DailyTimingUnavailableEvent gap: timingUnavailable.Add(gap); continue;
+            }
+            if (row.Timestamp == DateTimeOffset.MinValue || row.Timestamp > now) continue;
+            if (row is StartEvent or CompletionEvent or DailyTurnAbortedEvent) observed.Add(row);
+            if (InDay(row.Timestamp)) dailyObservations.Add(row);
+        }
+        if (missingTime) Issue(DailyIssueCodes.TimestampMissing, "统计事件缺少时间");
+        if (future) Issue(DailyIssueCodes.TimestampFuture, "统计事件时间超前");
         if (includeHistory)
             historyGaps |= rows.OfType<UsageEvent>().Any(x => !x.Legacy && !Root(x) && !children.Contains(x.SessionKey));
         var ledger = NormalizeRequests(modern, now, requestOrigins, requestConflicts, (row, code, reason) =>
@@ -101,19 +122,13 @@ public static partial class DailyAggregator
         TokenVector? totals = dayRequests.Length == 0 ? null : Sum(dayRequests);
         if (dayRequests.Any(x => !x.Latest.Usage!.IsComplete)) Issue(DailyIssueCodes.TokenFieldsMissing, "部分 token 字段未提供");
         if (totals is { IsComplete: false } && dayRequests.All(x => x.Latest.Usage!.IsComplete)) Issue(DailyIssueCodes.TokenOverflow, "累计数值超出范围");
-        var legacy = today.OfType<UsageEvent>().Where(x => x.Legacy).ToArray();
-        if (legacy.Length > 0)
-        {
-            var covered = BuildLegacyCoverage(accepted);
-            if (legacy.Any(x => !LegacyCovered(x, covered)))
-                Issue(DailyIssueCodes.LegacyCoverageUnknown, "旧格式快照覆盖关系未知，无法还原全部今日用量");
-        }
+        var legacy = dailyObservations.OfType<UsageEvent>().ToArray();
+        if (legacy.Length > 0 && !AllLegacyCovered(legacy, accepted))
+            Issue(DailyIssueCodes.LegacyCoverageUnknown, "旧格式快照覆盖关系未知，无法还原全部今日用量");
         // Revision arrival alone is not a new daily chat or turn. Lifecycle rows
         // and legacy snapshots establish observed chat/turn presence on their own
         // event dates; modern usage follows its request occurrence. Legacy presence
         // never supplies token totals or invents a missing turn identity.
-        var dailyObservations = today.Where(x => x is not UsageEvent { Legacy: false }
-            && x is not DailyToolEvent && x is not DailyTimingUnavailableEvent).ToArray();
         var chats = dailyObservations.Select(x => x.SessionKey).Concat(dayRequests.Select(x => x.Latest.SessionKey))
             .Distinct(StringComparer.Ordinal).Count();
         var turnKeys = dailyObservations.Select(TurnKey).Where(x => x.HasValue).Select(x => x!.Value)
@@ -121,8 +136,6 @@ public static partial class DailyAggregator
 
         // Inspect timing evidence before discarding future or timestamp-less rows.
         // An invalid row must make its scope unavailable, never masquerade as no wait.
-        var toolRows = usable.OfType<DailyToolEvent>().Distinct().ToArray();
-        var timingUnavailable = usable.OfType<DailyTimingUnavailableEvent>().Distinct().ToArray();
         var untimedSessions = timingUnavailable.Where(x => x.ObservedToolWait is null && x.StartTimestamp is null
                 && string.IsNullOrWhiteSpace(x.TurnKey)).Select(x => x.SessionKey)
             .Concat(toolRows.Where(x => string.IsNullOrWhiteSpace(x.TurnKey)).Select(x => x.SessionKey))
@@ -132,17 +145,28 @@ public static partial class DailyAggregator
         var untimedStarts = timingUnavailable.Where(x => x.StartTimestamp.HasValue)
             .Select(x => (x.SessionKey, x.StartTimestamp!.Value)).ToHashSet();
         var uncertainToolWindows = UncertainToolWindows(timingUnavailable, now);
-        // A call identity crossing turn boundaries is ambiguous even when both
-        // sides carry turn keys. Do not independently pair a replay under a new turn.
-        foreach (var group in toolRows.Where(x => !string.IsNullOrWhiteSpace(x.CallKey))
-            .GroupBy(x => (x.SessionKey, x.CallKey)))
-        {
-            if (group.Select(x => x.TurnKey).Distinct(StringComparer.Ordinal).Count() <= 1) continue;
-            foreach (var row in group.Where(x => !string.IsNullOrWhiteSpace(x.TurnKey)))
-                untimedTurns.Add((row.SessionKey, row.TurnKey!));
-        }
-        var toolsByTurn = toolRows.Where(x => !string.IsNullOrWhiteSpace(x.TurnKey))
+        // Only today's observed completions can contribute adjusted processing
+        // time. Index their calls, but check ownership against the ENTIRE stream:
+        // a historical replay under another turn still makes a call ambiguous.
+        var completedToday = dailyObservations.OfType<CompletionEvent>().Select(x => (x.SessionKey, x.TurnKey)).ToHashSet();
+        var toolsByTurn = toolRows.Where(x => !string.IsNullOrWhiteSpace(x.TurnKey)
+                && completedToday.Contains((x.SessionKey, x.TurnKey))).Distinct()
             .GroupBy(x => (x.SessionKey, Turn: x.TurnKey!)).ToDictionary(x => x.Key, x => x.ToArray());
+        var relevantCalls = new Dictionary<(string Session, string Call), string>();
+        foreach (var group in toolsByTurn.Values)
+            foreach (var tool in group)
+                if (!string.IsNullOrWhiteSpace(tool.CallKey))
+                    relevantCalls.TryAdd((tool.SessionKey, tool.CallKey), tool.TurnKey!);
+        if (relevantCalls.Count > 0)
+        {
+            foreach (var tool in toolRows)
+            {
+                if (tool.CallKey is null || !relevantCalls.TryGetValue((tool.SessionKey, tool.CallKey), out var owner)
+                    || owner == tool.TurnKey) continue;
+                untimedTurns.Add((tool.SessionKey, owner));
+                if (tool.TurnKey is not null) untimedTurns.Add((tool.SessionKey, tool.TurnKey));
+            }
+        }
 
         var turns = new Dictionary<(string Session, string Turn), Turn>();
         Turn Get(string session, string key)
@@ -490,7 +514,11 @@ public static partial class DailyAggregator
     }
 
     private sealed record AcceptedRequest(UsageEvent Latest, DateTimeOffset OccurredAt, UsageEvent SnapshotEvidence,
-        UsageEvent CoverageEvidence, long? FirstOrdinal, UsageEvent[] CoverageHistory);
+        UsageEvent CoverageEvidence, long? FirstOrdinal, List<UsageEvent>? Corrections)
+    {
+        // Only proof export and legacy reconciliation need to enumerate this.
+        public IEnumerable<UsageEvent> CoverageHistory => Corrections is null ? [CoverageEvidence] : Corrections;
+    }
 
     private sealed record LegacyCheckpoint(UsageEvent Evidence, long? PrefixMaxKnownOrdinal);
 
@@ -516,29 +544,38 @@ public static partial class DailyAggregator
         }
     }
 
-    private static bool LegacyCovered(UsageEvent legacy,
-        Dictionary<(string Session, string Turn, TokenVector Snapshot), LegacyCheckpoints> covered)
+    private static bool AllLegacyCovered(UsageEvent[] rows, List<AcceptedRequest> accepted)
     {
         // The frozen parser supplies no native legacy request/turn identity. A
         // contextual turn constrains scope; it does not turn last_token_usage
         // into a request. Only a fully reconciled cumulative checkpoint can
         // prove aggregate coverage, and no legacy value enters the sum.
-        if (string.IsNullOrWhiteSpace(legacy.TurnKey)
-            || legacy.Usage is not { IsComplete: true, IsValid: true } last
-            || legacy.ThreadSnapshot is not { IsComplete: true, IsValid: true } snapshot
-            || last.Input > snapshot.Input || last.CachedInput > snapshot.CachedInput
-            || last.Output > snapshot.Output || last.ReasoningOutput > snapshot.ReasoningOutput
-            || last.Total > snapshot.Total) return false;
-
-        return covered.TryGetValue((legacy.SessionKey, legacy.TurnKey, snapshot), out var checkpoints)
-            && checkpoints.Covers(legacy);
-    }
-
-    private static Dictionary<(string Session, string Turn, TokenVector Snapshot), LegacyCheckpoints> BuildLegacyCoverage(
-        List<AcceptedRequest> accepted)
-    {
+        var sessions = new HashSet<string>(StringComparer.Ordinal);
+        var required = new HashSet<(string Session, string Turn, TokenVector Snapshot)>();
+        foreach (var legacy in rows)
+        {
+            if (string.IsNullOrWhiteSpace(legacy.TurnKey)
+                || legacy.Usage is not { IsComplete: true } last || !ValidUsage(last)
+                || legacy.ThreadSnapshot is not { IsComplete: true } snapshot || !ValidUsage(snapshot)
+                || last.Input > snapshot.Input || last.CachedInput > snapshot.CachedInput
+                || last.Output > snapshot.Output || last.ReasoningOutput > snapshot.ReasoningOutput
+                || last.Total > snapshot.Total) return false;
+            sessions.Add(legacy.SessionKey);
+            required.Add((legacy.SessionKey, legacy.TurnKey, snapshot));
+        }
+        // A missing final checkpoint proves the answer is unknown. Avoid
+        // building the per-session prefix history in that case. A hit alone
+        // proves nothing: keep the full prefix and ordering checks below.
+        var missing = new HashSet<(string, string, TokenVector)>(required);
+        foreach (var request in accepted)
+        {
+            var row = request.CoverageEvidence;
+            if (row.ThreadSnapshot is { } snapshot) missing.Remove((row.SessionKey, row.TurnKey!, snapshot));
+            if (missing.Count == 0) break;
+        }
+        if (missing.Count != 0) return false;
         var covered = new Dictionary<(string Session, string Turn, TokenVector Snapshot), LegacyCheckpoints>();
-        foreach (var session in accepted.GroupBy(x => x.Latest.SessionKey))
+        foreach (var session in accepted.Where(x => sessions.Contains(x.Latest.SessionKey)).GroupBy(x => x.Latest.SessionKey))
         {
             // Sweep final meaningful revisions once. A still-pending request
             // whose first occurrence belongs to this prefix makes it unknown;
@@ -590,7 +627,7 @@ public static partial class DailyAggregator
                     maxHistoryOrdinal = Math.Max(ordinal, maxHistoryOrdinal ?? long.MinValue);
                 }
                 var pending = pendingFirst[end];
-                var completePrefix = total.IsComplete && total.IsValid && !historyConflict
+                var completePrefix = total.IsComplete && ValidUsage(total) && !historyConflict
                     && (pending is null || AtOrBefore(pending.OccurredAt, pending.FirstOrdinal, evidence.Timestamp, evidence.Ordinal) == false)
                     && !(pendingOrdinal[end] < maxHistoryOrdinal)
                     && !(evidence.Ordinal is { } boundary && (maxFirstOrdinal > boundary
@@ -604,10 +641,11 @@ public static partial class DailyAggregator
                     var firstAtTime = firstTimes.GetValueOrDefault(evidence.Timestamp);
                     if (evidence.Ordinal.HasValue ? firstAtTime.MissingOrdinal > 0
                         : firstAtTime.Count > (request.OccurredAt == evidence.Timestamp ? 1 : 0)) continue;
-                    if (checkpoint.ThreadSnapshot is { IsComplete: true, IsValid: true } snapshot && snapshot == total
+                    if (checkpoint.ThreadSnapshot is { } snapshot && snapshot == total
                         && !string.IsNullOrWhiteSpace(checkpoint.TurnKey))
                     {
                         var key = (session.Key, checkpoint.TurnKey, snapshot);
+                        if (!required.Contains(key)) continue;
                         if (!covered.TryGetValue(key, out var checkpoints)) covered.Add(key, checkpoints = new());
                         checkpoints.Include(checkpoint, maxHistoryOrdinal);
                     }
@@ -615,7 +653,8 @@ public static partial class DailyAggregator
                 index = end;
             }
         }
-        return covered;
+        return rows.All(row => covered.TryGetValue((row.SessionKey, row.TurnKey!, row.ThreadSnapshot!), out var checkpoints)
+            && checkpoints.Covers(row));
     }
 
     private static bool? AtOrBefore(DateTimeOffset at, long? ordinal, DateTimeOffset boundary, long? boundaryOrdinal)
@@ -654,8 +693,33 @@ public static partial class DailyAggregator
         return new(Array.AsReadOnly(days), gaps);
     }
 
-    private static TokenVector Sum(IEnumerable<AcceptedRequest> values) =>
-        values.Aggregate(TokenVector.Zero, (sum, value) => sum + value.Latest.Usage!);
+    // Only normalized (nonnegative) request values reach this path. Propagate
+    // unknowns and overflow per field without allocating a vector at every step.
+    private static TokenVector Sum(IEnumerable<AcceptedRequest> values)
+    {
+        long? input = 0, cached = 0, output = 0, reasoning = 0, total = 0;
+        foreach (var request in values)
+        {
+            var value = request.Latest.Usage!;
+            input = Add(input, value.Input);
+            cached = Add(cached, value.CachedInput);
+            output = Add(output, value.Output);
+            reasoning = Add(reasoning, value.ReasoningOutput);
+            total = Add(total, value.Total);
+        }
+        return new(input, cached, output, reasoning, total);
+
+        static long? Add(long? a, long? b) =>
+            a is { } x && b is { } y && x <= long.MaxValue - y ? x + y : null;
+    }
+
+    // Same rules as the frozen TokenVector.IsValid, without its per-check
+    // array of five nullable numbers on the request hot path.
+    private static bool ValidUsage(TokenVector? value) => value is not null
+        && !(value.Input < 0 || value.CachedInput < 0 || value.Output < 0 || value.ReasoningOutput < 0 || value.Total < 0)
+        && !(value.CachedInput > value.Input || value.ReasoningOutput > value.Output)
+        && (value.Input is not { } input || value.Output is not { } output || value.Total is not { } total
+            || input == total - output);
 
     private static bool SamePayload(UsageEvent a, UsageEvent b) => a.SessionKey == b.SessionKey
         && a.TurnKey == b.TurnKey && a.RootTurnKey == b.RootTurnKey && a.Usage == b.Usage
@@ -693,19 +757,32 @@ public static partial class DailyAggregator
 
     private static TurnBalance Reconcile(List<AcceptedRequest> requests, bool rejected)
     {
-        if (rejected || requests.Count == 0 || requests.Any(x => x.Latest.Usage is not { IsComplete: true, IsValid: true }))
+        // Normalization rejected invalid fields before placing a row in this ledger.
+        if (rejected || requests.Count == 0 || requests.Any(x => x.Latest.Usage is not { IsComplete: true }))
             return TurnBalance.Unknown;
         var total = Sum(requests);
-        if (!total.IsComplete || !total.IsValid) return TurnBalance.Unknown;
-        var snapshots = requests.Select(x => x.SnapshotEvidence).ToArray();
-        var lastTime = snapshots.Max(x => x.Timestamp);
-        var sameTime = snapshots.Where(x => x.Timestamp == lastTime).ToArray();
-        if (sameTime.Any(x => x.Ordinal is null) && sameTime.Any(x => x.Ordinal.HasValue)
-            && sameTime.Select(x => x.TurnSnapshot).Distinct().Count() > 1) return TurnBalance.Unknown;
-        var lastOrdinal = sameTime.Max(x => x.Ordinal);
-        var last = sameTime.Where(x => x.Ordinal == lastOrdinal).Select(x => x.TurnSnapshot).Distinct().ToArray();
-        if (last.Length != 1 || last[0] is not { IsComplete: true, IsValid: true } snapshot)
-            return TurnBalance.Unknown;
+        if (!total.IsComplete || !ValidUsage(total)) return TurnBalance.Unknown;
+        var lastTime = requests.Max(x => x.SnapshotEvidence.Timestamp);
+        long? lastOrdinal = null;
+        bool missingOrdinal = false;
+        foreach (var request in requests)
+        {
+            var row = request.SnapshotEvidence;
+            if (row.Timestamp != lastTime) continue;
+            if (row.Ordinal is { } ordinal) lastOrdinal = Math.Max(lastOrdinal ?? long.MinValue, ordinal);
+            else missingOrdinal = true;
+        }
+        // When any final ordinal is missing all tied snapshots must agree.
+        // Otherwise only ties at the greatest ordinal can affect the result.
+        TokenVector? snapshot = null;
+        foreach (var request in requests)
+        {
+            var row = request.SnapshotEvidence;
+            if (row.Timestamp != lastTime || !missingOrdinal && row.Ordinal != lastOrdinal) continue;
+            if (row.TurnSnapshot is null || snapshot is not null && row.TurnSnapshot != snapshot) return TurnBalance.Unknown;
+            snapshot = row.TurnSnapshot;
+        }
+        if (snapshot is not { IsComplete: true } || !ValidUsage(snapshot)) return TurnBalance.Unknown;
         if (snapshot == total) return TurnBalance.Matched;
         // A lower or stale snapshot cannot prove a missing request. It still
         // fails the match and keeps the turn out of timing estimates.
@@ -713,7 +790,7 @@ public static partial class DailyAggregator
     }
 
     private static Dictionary<string, DailyTimingWindow[]> UncertainToolWindows(
-        DailyTimingUnavailableEvent[] unavailable, DateTimeOffset now)
+        IEnumerable<DailyTimingUnavailableEvent> unavailable, DateTimeOffset now)
     {
         // A duration-derived interval has no explicit start identity to match
         // against the tool's group. Keep bounded time evidence for that case.

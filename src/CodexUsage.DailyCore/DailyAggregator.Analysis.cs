@@ -8,29 +8,44 @@ public static partial class DailyAggregator
         HashSet<(string Session, string Turn)> Later);
 
     // The same occurrence, validity, replay and correction rules apply to every scope.
-    private static Ledger NormalizeRequests(UsageEvent[] modern, DateTimeOffset now,
+    private static Ledger NormalizeRequests(IReadOnlyCollection<UsageEvent> modern, DateTimeOffset now,
         IReadOnlyDictionary<(string Session, string Request), DateTimeOffset>? requestOrigins,
         IReadOnlySet<(string Session, string Request)>? requestConflicts,
         Action<UsageEvent, string, string> reject)
     {
         var rejectedTurns = new HashSet<(string Session, string Turn)>();
         var laterRequests = new HashSet<(string Session, string Turn)>();
-        var accepted = new List<AcceptedRequest>();
-        foreach (var missing in modern.Where(x => string.IsNullOrWhiteSpace(x.RequestKey)
-            || string.IsNullOrWhiteSpace(x.SessionKey) || string.IsNullOrWhiteSpace(x.TurnKey)
-            || string.IsNullOrWhiteSpace(x.RootTurnKey)))
+        var accepted = new List<AcceptedRequest>(modern.Count);
+        // Most identities appear only once. Allocate a revision list only for
+        // actual repeats, preserving the first appearance and all corrections.
+        var firstRows = new Dictionary<string, UsageEvent>(modern.Count, StringComparer.Ordinal);
+        var repeats = new Dictionary<string, List<UsageEvent>>(StringComparer.Ordinal);
+        foreach (var row in modern)
         {
-            reject(missing, DailyIssueCodes.RequestIdentityMissing, "请求身份缺失");
-            if (missing.TurnKey is { } turn) rejectedTurns.Add((missing.SessionKey, turn));
+            if (string.IsNullOrWhiteSpace(row.RequestKey) || string.IsNullOrWhiteSpace(row.SessionKey)
+                || string.IsNullOrWhiteSpace(row.TurnKey) || string.IsNullOrWhiteSpace(row.RootTurnKey))
+            {
+                reject(row, DailyIssueCodes.RequestIdentityMissing, "请求身份缺失");
+                if (row.TurnKey is { } turn) rejectedTurns.Add((row.SessionKey, turn));
+                continue;
+            }
+            if (firstRows.TryAdd(row.RequestKey, row)) continue;
+            if (!repeats.TryGetValue(row.RequestKey, out var list))
+                repeats.Add(row.RequestKey, list = [firstRows[row.RequestKey]]);
+            list.Add(row);
         }
-        foreach (var group in modern.Where(x => !string.IsNullOrWhiteSpace(x.RequestKey)
-            && !string.IsNullOrWhiteSpace(x.SessionKey) && !string.IsNullOrWhiteSpace(x.TurnKey)
-            && !string.IsNullOrWhiteSpace(x.RootTurnKey)).GroupBy(x => x.RequestKey!, StringComparer.Ordinal))
+        foreach (var (id, original) in firstRows)
         {
-            var versions = OrderedRevisions(group);
-            var conflict = RequestConflict(versions) || versions.Any(x => requestConflicts?.Contains((x.SessionKey, x.RequestKey!)) == true);
-            var invalid = versions.Any(x => x.Usage is null || !x.Usage.IsValid);
-            var missingTime = versions.Any(x => x.Timestamp == DateTimeOffset.MinValue);
+            var revisions = repeats.TryGetValue(id, out var group) ? OrderedRevisions(group) : null;
+            ReadOnlySpan<UsageEvent> versions = revisions is null ? [original] : revisions;
+            var conflict = revisions is not null && RequestConflict(revisions);
+            bool invalid = false, missingTime = false;
+            foreach (var version in versions)
+            {
+                conflict |= requestConflicts?.Contains((version.SessionKey, id)) == true;
+                invalid |= !ValidUsage(version.Usage);
+                missingTime |= version.Timestamp == DateTimeOffset.MinValue;
+            }
             if (conflict || invalid || missingTime)
             {
                 foreach (var rejected in versions) reject(rejected, conflict ? DailyIssueCodes.RequestRevisionConflict
@@ -79,15 +94,14 @@ public static partial class DailyAggregator
             // sample. Current counters still come exclusively from selected.
             if (requestOrigins is not null && requestOrigins.TryGetValue((selected.SessionKey, selected.RequestKey!), out var origin) && origin < occurredAt)
                 occurredAt = origin;
-            var history = versions.Length == 1 ? versions : coverageHistory?.ToArray() ?? [versions[0]];
-            accepted.Add(new(selected, occurredAt, evidence, coverageEvidence, versions[0].Ordinal, history));
+            accepted.Add(new(selected, occurredAt, evidence, coverageEvidence, versions[0].Ordinal, coverageHistory));
         }
         return new(accepted, rejectedTurns, laterRequests);
     }
 
     private sealed record ClassifiedRequest(AcceptedRequest Request, string? Root, bool Agent, UsageLabels.Match Tag);
 
-    private static UsageAnalysis Analyze(StatsEvent[] rows, DateOnly day, TimeZoneInfo zone, DateTimeOffset now,
+    private static UsageAnalysis Analyze(List<StatsEvent> rows, DateOnly day, TimeZoneInfo zone, DateTimeOffset now,
         HashSet<string> roots, Dictionary<string, string?> parents, Ledger main, UsageLabels labels,
         IReadOnlyDictionary<(string Session, string Request), DateTimeOffset>? origins,
         IReadOnlySet<(string Session, string Request)>? conflicts, bool gaps)
@@ -115,7 +129,7 @@ public static partial class DailyAggregator
             if (parents.ContainsKey(row.SessionKey)) childRows.Add(row);
             else if (!roots.Contains(row.SessionKey)) Incomplete(row.Timestamp);
         }
-        var agents = NormalizeRequests(childRows.ToArray(), now, origins, conflicts, (row, _, _) => Incomplete(row.Timestamp));
+        var agents = NormalizeRequests(childRows, now, origins, conflicts, (row, _, _) => Incomplete(row.Timestamp));
         var ancestry = new Dictionary<string, string?>(StringComparer.Ordinal);
         string? ResolveRoot(string key)
         {
@@ -142,9 +156,17 @@ public static partial class DailyAggregator
         // a fork or agent may have a different thread ID. Prefer its original main
         // request. A contradictory copy cannot silently add a second amount.
         var omitted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var collision in current.Where(r => r.Tag.Response is not null)
-            .GroupBy(r => (r.Tag.Response, r.Request.Latest.RootTurnKey))
-            .Where(g => g.Count() > 1))
+        var seen = new Dictionary<(string, string?), ClassifiedRequest>(current.Count);
+        var copies = new Dictionary<(string, string?), List<ClassifiedRequest>>();
+        foreach (var entry in current)
+        {
+            if (entry.Tag.Response is not { } response) continue;
+            var key = (response, entry.Request.Latest.RootTurnKey);
+            if (seen.TryAdd(key, entry)) continue;
+            if (!copies.TryGetValue(key, out var list)) copies.Add(key, list = [seen[key]]);
+            list.Add(entry);
+        }
+        foreach (var collision in copies.Values)
         {
             var ordered = collision.OrderBy(x => x.Agent).ThenBy(x => x.Request.OccurredAt)
                 .ThenBy(x => x.Request.Latest.RequestKey, StringComparer.Ordinal).ToArray();
@@ -183,16 +205,8 @@ public static partial class DailyAggregator
             var batch = items[date];
             var turns = batch.Select(r => (r.Request.Latest.SessionKey, r.Request.Latest.TurnKey!))
                 .Distinct().Select(k => balances[k]).ToArray();
-            var groups = batch.GroupBy(r => new
-            {
-                Thread = r.Request.Latest.SessionKey,
-                r.Root,
-                r.Agent,
-                r.Tag.Directory,
-                r.Tag.Model,
-                r.Tag.Inferred,
-                r.Tag.FallbackDirectory
-            });
+            var groups = batch.GroupBy(r => (Thread: r.Request.Latest.SessionKey, r.Root, r.Agent,
+                r.Tag.Directory, r.Tag.Model, r.Tag.Inferred, r.Tag.FallbackDirectory));
             var dayLines = new List<UsageLine>();
             foreach (var group in groups)
             {

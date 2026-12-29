@@ -13,7 +13,7 @@ public sealed class UsageLabels
     private readonly Dictionary<(string, string, string), TurnHint> _contexts = [];
     private string? _owner;
     private string? _inheritedParent;
-    private readonly record struct RequestHint(string? Response, string? Model);
+    internal readonly record struct RequestHint(string? Response, string? Model);
     private readonly record struct TurnHint(string? Directory, string? Model);
     internal readonly record struct Match(string? Response, string? Directory, string? Model,
         bool Inferred, bool FallbackDirectory);
@@ -46,16 +46,17 @@ public sealed class UsageLabels
         _contexts[id] = value;
     }
 
-    private void AddRequest(string id, RequestHint value)
+    internal void AddRequest(string id, RequestHint value)
     {
         if (_requests.TryGetValue(id, out var old))
             value = new(Agree(old.Response, value.Response), Agree(old.Model, value.Model));
         _requests[id] = value;
     }
 
-    internal static UsageLabels Merge(IEnumerable<UsageLabels> inputs)
+    internal static UsageLabels Merge(IEnumerable<UsageLabels> inputs, int requestCapacity = 0)
     {
         var all = new UsageLabels();
+        all._requests.EnsureCapacity(requestCapacity);
         foreach (var item in inputs)
         {
             foreach (var (key, value) in item._sessions)
@@ -97,9 +98,9 @@ public sealed class UsageLabels
 
     // The frozen parser deliberately projects only counters. Read those few
     // envelopes with labels here without materializing prompt or tool content.
-    internal void Read(string line, ParseResult parsed)
+    internal RequestHint Read(string line, ParseResult parsed)
     {
-        if (parsed.Malformed || parsed.Unsupported) return;
+        if (parsed.Malformed || parsed.Unsupported) return default;
         var meta = parsed.Events.Count > 0 ? parsed.Events[0] as MetadataEvent : null;
         var usage = parsed.Events.Count > 0 ? parsed.Events[0] as UsageEvent : null;
         if (meta is not null)
@@ -110,26 +111,31 @@ public sealed class UsageLabels
             if (meta.SessionKey != _inheritedParent) _owner = meta.SessionKey;
         }
         if (meta is null && usage is not { RequestKey: not null, Legacy: false }
-            && (_owner is null || !line.Contains("\"turn_context\"", StringComparison.Ordinal))) return;
+            && (_owner is null || !line.Contains("\"turn_context\"", StringComparison.Ordinal))) return default;
         try
         {
             using var doc = JsonDocument.Parse(line.TrimStart('\uFEFF'));
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("payload", out var data)
-                || data.ValueKind != JsonValueKind.Object) return;
+                || data.ValueKind != JsonValueKind.Object) return default;
             if (meta is not null) Session(meta.SessionKey, Field(data, "cwd"));
-            else if (usage?.RequestKey is { } key)
+            else if (usage?.RequestKey is not null)
             {
                 var response = Field(data, "response_id");
-                Request(key, response is null ? null : EventParser.Key("response", response), Field(data, "model"));
+                return new(response is null ? null : EventParser.Key("response", response), DisplayText(Field(data, "model"), 96));
             }
-            else if (_owner is not null && Field(root, "type") == "turn_context"
-                && Field(data, "turn_id") is { } turn && Field(data, "root_turn_id") is { } rt)
-                Context(_owner, EventParser.Key("turn", turn), EventParser.Key("turn", rt),
-                    Field(data, "cwd"), Field(data, "model"));
+            else if (Field(root, "type") == "turn_context") ReadContext(data);
         }
         catch (JsonException) { /* A missing label must not alter accepted requests. */ }
         catch (InvalidOperationException) { /* Malformed UTF-16 in an optional label. */ }
+        return default;
+    }
+
+    internal void ReadContext(JsonElement data)
+    {
+        if (_owner is not null && Field(data, "turn_id") is { } turn && Field(data, "root_turn_id") is { } rt)
+            Context(_owner, EventParser.Key("turn", turn), EventParser.Key("turn", rt),
+                Field(data, "cwd"), Field(data, "model"));
     }
 
     internal static string? Field(JsonElement data, string name) =>

@@ -18,11 +18,13 @@ namespace CodexUsage.DailyPanel;
 
 internal sealed class DailyController : IDisposable
 {
-    private readonly DailyWindow _window;
+    private readonly Application _app;
+    private DailyWindow? _window;
+    private bool Standalone => _window?.Standalone == true;
     private AnalysisWindow? _analysis;
     private readonly SessionLogMonitor? _monitor;
     private readonly Func<CancellationToken, Task<DailySnapshot>> _readSnapshot;
-    private readonly Action<DailyPresentationState, DateTimeOffset, TimeZoneInfo> _renderState;
+    private readonly Action<DailyPresentationState, DateTimeOffset, TimeZoneInfo>? _renderState;
     private readonly Action _shutdown;
     private readonly Func<TrayPopupAnchor> _captureAnchor;
     private readonly string _home;
@@ -52,29 +54,28 @@ internal sealed class DailyController : IDisposable
     public DailyController(Application app, DailyWindow window, string home, bool demo)
         : this(app, window, home, demo, null, null) { }
 
-    public DailyController(Application app, DailyWindow window, string home, bool demo,
+    public DailyController(Application app, DailyWindow? window, string home, bool demo,
         PanelSettingsStore? settingsStore, PanelSettingsResult? settingsResult,
         Func<CancellationToken, Task<DailySnapshot>>? readSnapshot = null,
         Action<DailyPresentationState, DateTimeOffset, TimeZoneInfo>? renderState = null,
         Action? shutdown = null, Func<TrayPopupAnchor>? captureAnchor = null)
     {
-        _window = window;
-        _renderState = renderState ?? window.SetState;
+        _app = app;
+        _renderState = renderState;
         _shutdown = shutdown ?? app.Shutdown;
         _captureAnchor = captureAnchor ?? TrayPopupPlacement.CaptureAnchor;
         _home = Path.GetFullPath(home);
         _demo = demo;
         _settingsStore = settingsStore;
-        _settings = settingsResult?.Settings ?? window.Settings;
+        _settings = settingsResult?.Settings ?? window?.Settings ?? new PanelSettings();
         _strings = new(_settings.Language);
         if (settingsResult?.Issue is { } issue) _state = _state with { Issues = [new DailyIssue(issue.Code)] };
-        _window.Configure(_settings);
-        _window.SetDemo(demo);
+        if (window is not null) AttachWindow(window);
         _monitor = demo || readSnapshot is not null ? null : new SessionLogMonitor(_home, TimeZoneInfo.Local);
         _readSnapshot = readSnapshot ?? ReadFromMonitorAsync;
         _icon = CreateIcon();
         _menu = new Forms.ContextMenuStrip();
-        _menu.Items.Add(_strings["Open"], null, (_, _) => _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ShowFromTray)));
+        _menu.Items.Add(_strings["Open"], null, (_, _) => _app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ShowFromTray)));
         _menu.Items.Add(_strings["Copy"], null, (_, _) => Copy());
         _menu.Items.Add(_strings["Refresh"], null, (_, _) => BeginRefresh());
         _pauseItem = new Forms.ToolStripMenuItem(_strings["Pause"]) { CheckOnClick = true };
@@ -92,7 +93,7 @@ internal sealed class DailyController : IDisposable
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(_strings["Exit"], null, async (_, _) => await ExitAsync());
         // Explorer can retain the initial tooltip as part of the accessible name.
-        _tray = new Forms.NotifyIcon { Icon = _icon, Text = "CodexDaily", ContextMenuStrip = _menu, Visible = !window.Standalone };
+        _tray = new Forms.NotifyIcon { Icon = _icon, Text = "CodexDaily", ContextMenuStrip = _menu, Visible = !Standalone };
         _tray.MouseDown += (_, e) =>
         {
             if (e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right)
@@ -104,6 +105,25 @@ internal sealed class DailyController : IDisposable
         {
             if (!_exiting && !RequestRefresh(RefreshReason.Automatic)) TryRefreshView();
         };
+        SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
+        StyleMenu();
+    }
+
+    private DailyWindow EnsureWindow()
+    {
+        if (_window is not null) return _window;
+        var window = new DailyWindow();
+        AttachWindow(window);
+        _app.MainWindow = window;
+        window.SetState(_state, DateTimeOffset.Now, TimeZoneInfo.Local);
+        return window;
+    }
+
+    private void AttachWindow(DailyWindow window)
+    {
+        _window = window;
+        _window.Configure(_settings);
+        _window.SetDemo(_demo);
         _window.RefreshRequested += BeginRefresh;
         _window.AnalysisRequested += RequestAnalysis;
         _window.PauseToggleRequested += TogglePause;
@@ -112,14 +132,13 @@ internal sealed class DailyController : IDisposable
         _window.Closing += HideOnClose;
         if (!window.Standalone) _window.Deactivated += (_, _) => HideWhenDeactivated();
         _window.SettingsChanged += ChangeSettings;
-        SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
-        StyleMenu();
+        if (_startup is not null) _window.StartupToggleRequested += ToggleStartup;
     }
 
     public void Start()
     {
-        if (_window.Standalone) _window.Show();
-        else _window.Hide();
+        if (_window is { Standalone: true }) _window.Show();
+        else _window?.Hide();
         _tray.Text = _strings["Title"] + " · " + _strings["Waiting"];
         RequestRefresh(RefreshReason.Initial);
         _timer.Start();
@@ -127,13 +146,13 @@ internal sealed class DailyController : IDisposable
 
     internal void BindStartup(LoginStartup startup)
     {
-        if (_demo || _window.Standalone || _startup is not null) return;
+        if (_demo || Standalone || _startup is not null) return;
         _startup = startup;
         _startupItem = new Forms.ToolStripMenuItem { Name = "LoginStartup" };
         _startupItem.Click += (_, _) => ToggleStartup();
         _menu.Items.Insert(_menu.Items.Count - 2, _startupItem);
         _menu.Opening += (_, _) => RefreshStartup();
-        _window.StartupToggleRequested += ToggleStartup;
+        if (_window is not null) _window.StartupToggleRequested += ToggleStartup;
         RefreshStartup();
         StyleMenu();
     }
@@ -145,7 +164,7 @@ internal sealed class DailyController : IDisposable
         var result = _startup.SetEnabled(enabled);
         var failed = result != (enabled ? StartupState.Enabled : StartupState.Disabled);
         RefreshStartup(result, failed);
-        if (failed && !_window.IsVisible)
+        if (failed && _window?.IsVisible != true)
             _tray.ShowBalloonTip(4000, _strings["Title"], _startupItem.ToolTipText ?? _strings["StartupFailedWrite"], Forms.ToolTipIcon.Warning);
     }
 
@@ -165,7 +184,7 @@ internal sealed class DailyController : IDisposable
         _startupItem.ToolTipText = _strings[hint];
         _startupItem.Checked = state == StartupState.Enabled;
         _startupItem.Enabled = state is not (StartupState.Conflict or StartupState.Unavailable);
-        _window.SetStartupState(state, hint);
+        _window?.SetStartupState(state, hint);
     }
 
     private void TogglePause()
@@ -229,7 +248,22 @@ internal sealed class DailyController : IDisposable
     }
 
     private Task<DailySnapshot> ReadFromMonitorAsync(CancellationToken cancellationToken) =>
-        Task.Run(() => _monitor!.ReadLiveSnapshotAsync(cancellationToken), cancellationToken);
+        Task.Run(async () =>
+        {
+            long before = GC.GetTotalAllocatedBytes();
+            var reading = await _monitor!.ReadLiveSnapshotAsync(cancellationToken).ConfigureAwait(false);
+            // An unusually large projection leaves hundreds of MiB committed even
+            // after the monitor releases its expanded pages. Return that space
+            // before sleeping in the tray. Never collect on ordinary idle polls.
+            const long largeRead = 64L * 1024 * 1024;
+            if (!cancellationToken.IsCancellationRequested && GC.GetTotalAllocatedBytes() - before >= largeRead
+                && GC.GetGCMemoryInfo().TotalCommittedBytes >= largeRead)
+            {
+                await Task.Yield(); // leave the I/O completion and projection stack
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            }
+            return reading;
+        }, cancellationToken);
 
     private async Task<DailySnapshot?> TryReadSnapshotAsync()
     {
@@ -250,7 +284,8 @@ internal sealed class DailyController : IDisposable
         try
         {
             var now = DateTimeOffset.Now;
-            _renderState(_state, now, TimeZoneInfo.Local);
+            if (_renderState is not null) _renderState(_state, now, TimeZoneInfo.Local);
+            else _window?.SetState(_state, now, TimeZoneInfo.Local);
             UpdateTrayText(_state.Project(now, TimeZoneInfo.Local));
             _analysis?.Update(_state, now, TimeZoneInfo.Local);
         }
@@ -275,20 +310,20 @@ internal sealed class DailyController : IDisposable
 
     public void RequestShow()
     {
-        if (_exiting || _window.Dispatcher.HasShutdownStarted) return;
+        if (_exiting || _app.Dispatcher.HasShutdownStarted) return;
         // A second launch can follow a monitor or DPI change since the last tray click.
-        _window.Dispatcher.BeginInvoke(new Action(() => ShowPopup(null)));
+        _app.Dispatcher.BeginInvoke(new Action(() => ShowPopup(null)));
     }
 
     public void RequestAnalysis()
     {
-        if (_exiting || _window.Dispatcher.HasShutdownStarted) return;
-        _window.Dispatcher.BeginInvoke(new Action(() =>
+        if (_exiting || _app.Dispatcher.HasShutdownStarted) return;
+        _app.Dispatcher.BeginInvoke(new Action(() =>
         {
             if (_exiting) return;
             if (_analysis is null)
             {
-                var rules = _settingsStore is null || _demo || _window.Standalone
+                var rules = _settingsStore is null || _demo || Standalone
                     ? null : new ProjectMappings(_settingsStore.DirectoryPath);
                 var panel = new AnalysisWindow(_home, _settings, rules, _demo);
                 panel.RefreshRequested += BeginRefresh;
@@ -328,7 +363,7 @@ internal sealed class DailyController : IDisposable
         var result = _settingsStore?.Save(settings) ?? new PanelSettingsResult(settings);
         _settings = result.Settings; _strings = new(_settings.Language);
         _state = _state with { Issues = result.Issue is { } issue ? [new DailyIssue(issue.Code)] : [] };
-        _window.Configure(_settings);
+        _window?.Configure(_settings);
         _analysis?.Configure(_settings);
         var keys = new[] { "Open", "Copy", "Refresh", _scheduler.IsPaused ? "Resume" : "Pause", "Folder", "Analysis" };
         for (var i = 0; i < keys.Length; i++) _menu.Items[i].Text = _strings[keys[i]];
@@ -349,8 +384,8 @@ internal sealed class DailyController : IDisposable
 
     private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args)
     {
-        if (!_disposed && !_window.Dispatcher.HasShutdownStarted)
-            _window.Dispatcher.BeginInvoke(new Action(() =>
+        if (!_disposed && !_app.Dispatcher.HasShutdownStarted)
+            _app.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (_disposed) return;
                 StyleMenu();
@@ -377,8 +412,8 @@ internal sealed class DailyController : IDisposable
     private void TogglePopup()
     {
         if (_exiting) return;
-        if (_popupInteraction.ShouldOpen(_window.IsVisible, TimestampMs)) ShowFromTray();
-        else _window.Hide();
+        if (_popupInteraction.ShouldOpen(_window?.IsVisible == true, TimestampMs)) ShowFromTray();
+        else _window?.Hide();
     }
 
     private void ShowFromTray() => ShowPopup(_lastTrayPressAnchor);
@@ -386,6 +421,7 @@ internal sealed class DailyController : IDisposable
     private void ShowPopup(TrayPopupAnchor? trayPress)
     {
         if (_exiting) return;
+        var window = EnsureWindow();
         RefreshStartup();
         TryRefreshView();
         _openingPopup = true;
@@ -398,34 +434,34 @@ internal sealed class DailyController : IDisposable
             var scale = anchor.Dpi / 96d;
             var maximumWidth = Math.Max(1, anchor.WorkingArea.Width / scale - 16);
             var maximumHeight = Math.Max(1, anchor.WorkingArea.Height / scale - 16);
-            _window.MinWidth = Math.Min(360, maximumWidth);
-            _window.MinHeight = Math.Min(360, maximumHeight);
-            _window.MaxHeight = maximumHeight;
-            _window.Width = Math.Min(460, maximumWidth);
-            _window.Height = Math.Min(640, maximumHeight);
-            _window.WindowState = WindowState.Normal;
-            _window.Opacity = 0;
-            _window.Show();
-            _window.UpdateLayout();
+            window.MinWidth = Math.Min(360, maximumWidth);
+            window.MinHeight = Math.Min(360, maximumHeight);
+            window.MaxHeight = maximumHeight;
+            window.Width = Math.Min(460, maximumWidth);
+            window.Height = Math.Min(640, maximumHeight);
+            window.WindowState = WindowState.Normal;
+            window.Opacity = 0;
+            window.Show();
+            window.UpdateLayout();
             var bounds = TrayPopupGeometry.Place(anchor.Cursor, anchor.WorkingArea,
-                TrayPopupGeometry.ScaleFromDip(_window.Width, _window.Height, anchor.Dpi));
-            TrayPopupPlacement.MoveWindow(new WindowInteropHelper(_window).Handle, bounds);
-            _window.UpdateLayout();
-            _window.Opacity = 1;
-            _window.Activate();
+                TrayPopupGeometry.ScaleFromDip(window.Width, window.Height, anchor.Dpi));
+            TrayPopupPlacement.MoveWindow(new WindowInteropHelper(window).Handle, bounds);
+            window.UpdateLayout();
+            window.Opacity = 1;
+            window.Activate();
         }
         finally
         {
-            _window.Opacity = 1;
+            window.Opacity = 1;
             // The tray/context-menu mouse message must finish returning focus before
             // normal outside-click dismissal resumes.
-            _window.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => _openingPopup = false));
+            _app.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => _openingPopup = false));
         }
     }
 
     private void HideWhenDeactivated()
     {
-        if (_exiting || _openingPopup || !_window.IsVisible) return;
+        if (_exiting || _openingPopup || _window?.IsVisible != true) return;
         var cursor = Forms.Cursor.Position;
         var nearTray = _lastPopupAnchor is { } anchor
             && Math.Abs(cursor.X - anchor.Cursor.X) <= 24 * anchor.Dpi / 96d
@@ -437,7 +473,7 @@ internal sealed class DailyController : IDisposable
     private void Copy()
     {
         if (_exiting) return;
-        if (_window.CopyStatsAndGetView() is { } view)
+        if (EnsureWindow().CopyStatsAndGetView() is { } view)
             UpdateTrayText(view);
     }
 
@@ -456,9 +492,9 @@ internal sealed class DailyController : IDisposable
     {
         if (_exiting) return;
         e.Cancel = true;
-        if (!_window.Standalone) _window.Hide();
+        if (!Standalone) _window?.Hide();
         // Return from Closing before requesting Close again, even when idle.
-        else _window.Dispatcher.BeginInvoke(new Action(async () => await ExitAsync()));
+        else _app.Dispatcher.BeginInvoke(new Action(async () => await ExitAsync()));
     }
 
     private async Task ExitAsync()
@@ -478,7 +514,7 @@ internal sealed class DailyController : IDisposable
             catch (Exception exception) when (exception is not OutOfMemoryException) { HandleOperationFailure(exception); }
             finally
             {
-                try { _analysis?.Close(); _window.Close(); }
+                try { _analysis?.Close(); _window?.Close(); }
                 finally { _shutdown(); }
             }
         }
@@ -491,14 +527,17 @@ internal sealed class DailyController : IDisposable
         _exiting = true;
         _scheduler.Exit();
         SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
-        _window.SettingsChanged -= ChangeSettings;
-        _window.StartupToggleRequested -= ToggleStartup;
-        _window.PauseToggleRequested -= TogglePause;
-        _window.RefreshRequested -= BeginRefresh;
-        _window.AnalysisRequested -= RequestAnalysis;
+        if (_window is not null)
+        {
+            _window.SettingsChanged -= ChangeSettings;
+            _window.StartupToggleRequested -= ToggleStartup;
+            _window.PauseToggleRequested -= TogglePause;
+            _window.RefreshRequested -= BeginRefresh;
+            _window.AnalysisRequested -= RequestAnalysis;
+            _window.FolderRequested -= OpenFolder;
+            _window.Closing -= HideOnClose;
+        }
         _analysis?.Close();
-        _window.FolderRequested -= OpenFolder;
-        _window.Closing -= HideOnClose;
         _timer.Stop();
         _lifetime.Cancel();
         _tray.Visible = false;

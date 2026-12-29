@@ -16,6 +16,44 @@ internal static partial class Program
 {
     private static void TestRefreshAndExit()
     {
+        Test("tray can refresh and exit without building a popup, then show the cached reading on demand", host =>
+        {
+            var app = Application.Current;
+            var original = app.MainWindow;
+            var anchor = new TrayPopupAnchor(new(-12020, -12050), new(-13800, -13040, 1800, 1040), 96);
+            var settings = new PanelSettingsResult(new PanelSettings(Language: LanguagePreference.EnUS));
+            try
+            {
+                foreach (bool open in new[] { false, true })
+                {
+                    int reads = 0, shutdowns = 0;
+                    var count = app.Windows.Count;
+                    using var controller = new DailyController(app, null, Path.GetTempPath(), false, null, settings,
+                        readSnapshot: _ => { reads++; return Task.FromResult(CurrentTraySnapshot()); },
+                        shutdown: () => shutdowns++, captureAnchor: () => anchor);
+                    controller.Start();
+                    WaitForRefresh(controller);
+                    Require(reads == 1 && app.Windows.Count == count && GetControllerTray(controller).Text.Contains("140"),
+                        "The background tray requires a popup or lost its first total.");
+                    if (open)
+                    {
+                        controller.RequestShow();
+                        PumpUntil(() => app.Windows.Count == count + 1 && app.MainWindow.IsVisible, "Missing first popup");
+                        var popup = (DailyWindow)app.MainWindow;
+                        Require(popup != host && popup.CopyText.Contains("140") && reads == 1,
+                            "The first popup lost its reading or reread the log.");
+                        popup.Hide();
+                        controller.RequestShow();
+                        PumpUntil(() => popup.IsVisible, "Popup was not reused");
+                        Require(app.Windows.Count == count + 1, "Repeated activation duplicated the popup.");
+                    }
+                    RefreshMenuItem(controller, "Exit panel").PerformClick();
+                    PumpUntil(() => shutdowns == 1, "Tray exit did not finish");
+                    Require(app.Windows.Count == count && !GetControllerTray(controller).Visible, "Tray exit leaked a window.");
+                }
+            }
+            finally { app.MainWindow = original; }
+        });
         Test("activation follows the current display even after a previous tray press", window =>
         {
             Configure(window, "Light", "EnUS");

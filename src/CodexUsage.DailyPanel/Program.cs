@@ -73,12 +73,17 @@ internal static class Program
             var settingsResult = settingsStore.Load();
             strings = new DailyStrings(settingsResult.Settings.Language);
             var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var window = new DailyWindow(options.Standalone);
-            window.Configure(settingsResult.Settings);
-            application.MainWindow = window;
+            // A tray-only login needs no WPF visual tree until the first open.
+            DailyWindow? window = null;
+            if (render is not null || options.Standalone)
+            {
+                window = new DailyWindow(options.Standalone);
+                window.Configure(settingsResult.Settings);
+                application.MainWindow = window;
+            }
             if (render is not null)
             {
-                window.Update(DemoSnapshot(), true);
+                window!.Update(DemoSnapshot(), true);
                 window.ShowInTaskbar = false;
                 window.ShowActivated = false;
                 window.Left = -32000;

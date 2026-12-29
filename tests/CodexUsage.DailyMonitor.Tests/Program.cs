@@ -2,6 +2,8 @@ using System.Text;
 using System.Text.Json;
 using CodexUsage.DailyPanel;
 
+if (args is ["--memory"]) { await MemoryTests.RunAsync(); return; }
+if (args.Length == 0) await MemoryTests.RunAsync();
 if (args is ["--history"]) { await UsageHistoryTests.RunAsync(); return; }
 if (args.Length == 0) await UsageHistoryTests.RunAsync();
 if (args is ["--analysis"]) { await AnalysisMonitorTests.RunAsync(); return; }

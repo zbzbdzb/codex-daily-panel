@@ -198,8 +198,13 @@ public sealed class SessionLogMonitor : IDisposable
                     long? remaining = null;
                     do
                     {
-                        result = await source.Reader.ReadAvailableAsync(source.AddLine, cancellationToken).ConfigureAwait(false);
-                        unchanged &= result.BytesRead == 0 && !result.ResetDetected;
+                        source.ProjectionChanged = false;
+                        result = await source.Reader.ReadAvailableAsync(source.AddLine, cancellationToken, source.ProjectBody).ConfigureAwait(false);
+                        // A text-only append advances the verified file cursor, but
+                        // need not expand a month of evidence. Keep normal boundary,
+                        // damage, pending-line and recovery checks on every poll.
+                        unchanged &= !result.ResetDetected && (result.BytesRead == 0
+                            || !source.ProjectionChanged && !result.TimingUnavailable && _coverageLosses.Count == 0);
                         bytes += result.BytesRead;
                         source.Apply(result);
                         source.VerifiedThisRefresh = true;
@@ -274,11 +279,17 @@ public sealed class SessionLogMonitor : IDisposable
                 .Concat(verified is null ? [] : UnverifiedTiming(skippedSources, verified, now));
             var origins = RequestOrigins();
             _history.Reconcile(_sources.Values.SelectMany(source => source.Events), origins);
-            var snapshot = DailyAggregator.Summarize(events.Concat(_history.Events), day, _zone, now, partial,
+            // Most rows project one-to-one. Leave room for timing and recovery
+            // facts, without retaining a large array per polling thread.
+            var expected = _sources.Values.Where(source => !source.ReadFailed).Sum(source => source.EventCount) + _history.EventCount;
+            var projection = new List<StatsEvent>(expected + 32);
+            projection.AddRange(events);
+            projection.AddRange(_history.Events);
+            var snapshot = DailyAggregator.Summarize(projection, day, _zone, now, partial,
                 requestOrigins: origins, startHistory: StartHistory(), closureHistory: ClosureHistory(), closureFacts: ClosureFacts(),
                 requestConflicts: RequestConflicts(), includeHistory: _includeHistory,
                 historyGaps: _history.Incomplete || (partial && !onlyTiming),
-                labels: _includeHistory ? UsageLabels.Merge(_sources.Values.Select(s => s.Labels).Concat(_history.Labels)) : null)
+                labels: _includeHistory ? CollectLabels() : null)
                 with { SourceCount = _sources.Count };
             var reasons = new List<string>();
             var diagnostics = new List<DailyIssue>();
@@ -313,7 +324,12 @@ public sealed class SessionLogMonitor : IDisposable
                 // reading. Reconcile overlapping recovery proofs on every poll.
                 var sessions = view?.Rows.Select(row => row.SessionKey).ToHashSet(StringComparer.Ordinal);
                 if (sessions is null || !Guards().Any(guard => sessions.Contains(guard.Session)))
-                    _idle = new(reading, DailyAggregator.NextChange(_sources.Values.SelectMany(s => s.Events).Concat(_history.Events), now));
+                    _idle = new(reading, DailyAggregator.NextChange(_sources.Values.SelectMany(s => s.RawEvents).Concat(_history.Events), now));
+            }
+            if (_includeHistory && !IsLoading)
+            {
+                foreach (var source in _sources.Values) source.ReleaseRows();
+                _history.ReleaseRows();
             }
             return reading;
         }
@@ -325,6 +341,15 @@ public sealed class SessionLogMonitor : IDisposable
             // so a disposal request in the release window cannot be missed.
             if (_disposed) Dispose();
         }
+    }
+
+    private UsageLabels CollectLabels()
+    {
+        var labels = UsageLabels.Merge(_sources.Values.Select(s => s.Labels).Concat(_history.Labels),
+            _sources.Values.Sum(s => s.HintCount) + _history.HintCount);
+        foreach (var source in _sources.Values) source.AddHints(labels);
+        _history.AddHints(labels);
+        return labels;
     }
 
     private DailyCoverageStamp[] CoverageTargets() => _coverageLosses.Where(x => !x.PositiveResolved && x.RawPrefix.HasValue)
@@ -347,7 +372,7 @@ public sealed class SessionLogMonitor : IDisposable
         if (!changed || _metadataConflictHistoryOverflow) return;
 
         var metadata = _sources.Values.Where(x => x.CanObserveMetadata)
-            .SelectMany(x => x.Events).OfType<MetadataEvent>().Concat(ChildEvidence());
+            .SelectMany(x => x.RawEvents).OfType<MetadataEvent>().Concat(ChildEvidence());
         foreach (var group in metadata.GroupBy(x => (x.SessionKey, x.Timestamp)))
         {
             if (!group.Select(x => (x.IsChild, x.ParentKey)).Distinct().Skip(1).Any()) continue;
@@ -449,7 +474,7 @@ public sealed class SessionLogMonitor : IDisposable
         var current = verified.Select(x => x.Event).ToArray();
         var hashes = verified.Select(CoverageDigest).ToHashSet(StringComparer.Ordinal);
         var projections = verified.Select(ProjectionIdentity).ToHashSet();
-        var timing = verified.Where(x => x.RawTimingDigest is not null)
+        var timing = verified.Where(x => x.HasTimingDigest)
             .ToLookup(x => x.RawTimingDigest!, x => x.Event, StringComparer.Ordinal);
         var starts = current.OfType<StartEvent>().Concat(StartHistory())
             .ToLookup(x => (x.SessionKey, x.TurnKey), x => x.Timestamp);
@@ -462,9 +487,9 @@ public sealed class SessionLogMonitor : IDisposable
                 .Cast<TimingGuard>().Select(guard => (Loss: loss, Guard: guard)))
             .ToLookup(x => x.Guard.Digest, StringComparer.Ordinal);
         var timingSources = ownershipGroups.Count > 0
-            ? checkedSources.Where(source => source.Facts.Any(x => x.RawTimingDigest is not null))
+            ? checkedSources.Where(source => source.Facts.Any(x => x.HasTimingDigest))
                 .Select(source => (source.Reader, Digests: source.Facts.Select(CoverageDigest).ToHashSet(StringComparer.Ordinal),
-                    Timing: source.Facts.Where(x => x.RawTimingDigest is not null)
+                    Timing: source.Facts.Where(x => x.HasTimingDigest)
                         .ToLookup(x => x.RawTimingDigest!, x => x.Event, StringComparer.Ordinal),
                     Pairs: IndexPairs(SourceWaitPairs(source.Facts, _refreshAt)))).ToArray()
             : [];
@@ -1025,7 +1050,8 @@ public sealed class SessionLogMonitor : IDisposable
         private readonly EventParser _parser = new();
         private SourceContext _context;
         private DailyToolTimingParser _timing;
-        private readonly List<DailySourceEvidence> _events = [];
+        private readonly DailyEvidenceBuffer _events = new();
+        private readonly Dictionary<string, int> _quotaRows = new(StringComparer.Ordinal);
         public int EventCount => _events.Count;
         private IEnumerable<DailySourceEvidence>? _projectedEvents;
         private (DateTimeOffset At, int Count)? _verifiedSample;
@@ -1037,11 +1063,19 @@ public sealed class SessionLogMonitor : IDisposable
         public DailyLogReader Reader { get; }
         public UsageLabels Labels { get; private set; } = new();
         public IEnumerable<DailySourceEvidence> Evidence => _projectedEvents ??=
-            DailyToolTimingParser.ProjectOwnership(_events, _sampleAt, out _nextTimingChange);
+            DailyToolTimingParser.ProjectOwnership(_events.Rows, _sampleAt, out _nextTimingChange);
+        public void AddHints(UsageLabels target) => _events.AddHints(target);
+        public int HintCount => _events.HintCount;
+        public void ReleaseRows()
+        {
+            if (_events.ReleaseRows()) _projectedEvents = null;
+        }
         public IEnumerable<StatsEvent> Events => Evidence.Select(x => x.Event);
+        public IEnumerable<StatsEvent> RawEvents => _events.Rows.Select(x => x.Event);
         public bool HasMore { get; set; } = true;
         public bool VerifiedThisRefresh { get; set; }
         public bool MetadataNeedsObservation { get; set; }
+        public bool ProjectionChanged { get; set; }
         public bool CanObserveMetadata => VerifiedThisRefresh && !ReadFailed && Reader.HasStablePrefix;
         public bool PendingLine { get; set; }
         public bool ReadFailed { get; set; }
@@ -1087,9 +1121,9 @@ public sealed class SessionLogMonitor : IDisposable
                 _verifiedSample = null;
                 // Only the verified prefix can use the old clock. An append
                 // read after the rewind must qualify at its own sample.
-                var prefix = _events.Take(sample.Count).ToArray();
+                var prefix = _events.Rows.Take(sample.Count).ToArray();
                 var observed = DailyToolTimingParser.ProjectOwnership(prefix, sample.At, out _).ToArray();
-                var anchors = observed.Where(fact => fact.RawTimingDigest is not null
+                var anchors = observed.Where(fact => fact.HasTimingDigest
                         && fact.Event is DailyTimingUnavailableEvent { StartTimestamp: not null, ToolPhase: not null })
                     .Select(fact => new TimingGuard(fact.RawTimingDigest!, fact.Event)).ToArray();
                 Dictionary<string, TimingGuard[]>? updates = null;
@@ -1149,11 +1183,28 @@ public sealed class SessionLogMonitor : IDisposable
             TimingUnavailable |= result.TimingUnavailable;
         }
 
+        public bool ProjectBody(ReadOnlyMemory<byte> bytes, int chars)
+        {
+            if (!DailyToolTimingParser.TryProjectBody(bytes, Labels, _timing, out var timing)) return false;
+            ProjectionChanged |= timing.Count != 0 || bytes.Span.IndexOf("\"turn_context\""u8) >= 0;
+            foreach (var item in timing)
+            {
+                if (item.Timestamp == DateTimeOffset.MinValue) TokenDamage = true;
+                if (item.SessionKey == _key && item is (DailyTimingUnavailableEvent
+                    or DailyToolTimingParser.InferredTool { TurnKey: null })) _unassociatedTiming = true;
+                _events.Add(new(item, DailyToolTimingParser.TimingDigest(item.SessionKey, bytes.Span, chars)));
+                _projectedEvents = null;
+            }
+            return true;
+        }
+
         public void AddLine(string line)
         {
             var parsed = _parser.Parse(line, _context);
-            Labels.Read(line, parsed);
+            var hint = Labels.Read(line, parsed);
             var timing = _timing.Parse(line, parsed.Events, _context.SessionKey, out var problem);
+            ProjectionChanged |= parsed.Events.Count != 0 || timing.Count != 0
+                || problem != DailyToolTimingParser.AbortProblem.None || line.Contains("\"turn_context\"", StringComparison.Ordinal);
             TokenDamage |= parsed.Malformed || parsed.Unsupported || problem == DailyToolTimingParser.AbortProblem.Malformed;
             HasUnidentifiedAbort |= problem == DailyToolTimingParser.AbortProblem.MissingTurn;
             if (timing.Any(e => e.SessionKey == _key && e is (DailyTimingUnavailableEvent
@@ -1170,23 +1221,25 @@ public sealed class SessionLogMonitor : IDisposable
                 if (item is QuotaEvent quota)
                 {
                     // Keep only the latest per bucket in each file, preserving sample time.
-                    var old = _events.FindLastIndex(e => e.Event is QuotaEvent existing && existing.LimitKey == quota.LimitKey);
-                    if (old >= 0)
+                    if (_quotaRows.TryGetValue(quota.LimitKey, out var old))
                     {
-                        if (_events[old].Event.Timestamp < quota.Timestamp)
+                        if (_events.Rows[old].Event.Timestamp < quota.Timestamp)
                         {
-                            _events[old] = new(quota);
+                            _events.Replace(old, new(quota));
                             _projectedEvents = null;
                             continue;
                         }
-                        if (_events[old].Event == quota || _events[old].Event.Timestamp > quota.Timestamp) continue;
+                        if (_events.Rows[old].Event == quota || _events.Rows[old].Event.Timestamp > quota.Timestamp) continue;
                     }
+                    // Distinct samples at the same timestamp must both remain
+                    // visible to conflict detection. Track the last such slot.
+                    _quotaRows[quota.LimitKey] = _events.Count;
                 }
                 // Coverage tracks the original timing row and its source-local
                 // session, independently of the current ownership projection.
                 var rawTiming = item is DailyToolEvent or DailyTimingUnavailableEvent or DailyToolTimingParser.InferredTool
                     ? EventParser.Key("daily-raw-timing", item.SessionKey, line) : null;
-                _events.Add(new(item, rawTiming));
+                _events.Add(new(item, rawTiming, item is UsageEvent ? hint : default));
                 _projectedEvents = null;
                 if (item is MetadataEvent) MetadataNeedsObservation = true;
             }
@@ -1195,16 +1248,27 @@ public sealed class SessionLogMonitor : IDisposable
         {
             if (!ReadFailed)
             {
-                bool hasScopedTool = false;
+                HashSet<(string Session, string Call)>? uncertain = null;
                 foreach (var item in Events)
                 {
-                    hasScopedTool |= item is DailyTimingUnavailableEvent { StartTimestamp: not null, ToolPhase: not null };
+                    if (item is DailyTimingUnavailableEvent { StartTimestamp: not null, ToolPhase: not null, ToolCallKey: { } id })
+                        (uncertain ??= []).Add((item.SessionKey, id));
                     yield return item;
                 }
-                if (hasScopedTool)
-                    foreach (var (session, window) in SourceWaitPairs(Evidence, now).Where(x => x.Anchor.Uncertain)
+                if (uncertain is not null)
+                {
+                    // Pairing never crosses (session, call). A single uncertain
+                    // endpoint need not load the proofs for unrelated calls.
+                    var related = Evidence.Where(row => row.Event switch
+                    {
+                        DailyToolEvent { CallKey: { } id } => uncertain.Contains((row.Event.SessionKey, id)),
+                        DailyTimingUnavailableEvent { ToolCallKey: { } id } => uncertain.Contains((row.Event.SessionKey, id)),
+                        _ => false
+                    });
+                    foreach (var (session, window) in SourceWaitPairs(related, now).Where(x => x.Anchor.Uncertain)
                                  .Select(x => (x.Anchor.Session, x.Pair.Window)).Distinct())
                         yield return new DailyTimingUnavailableEvent(session, null, window.Start) { ObservedToolWait = window };
+                }
             }
             // This evidence is transient for a half-line/backlog, and persistent for damaged or
             // unreadable input. Token totals keep their existing partial semantics.
@@ -1215,6 +1279,7 @@ public sealed class SessionLogMonitor : IDisposable
         private void ClearEvents()
         {
             _events.Clear();
+            _quotaRows.Clear();
             Labels = new();
             _projectedEvents = null;
             _verifiedSample = null;
