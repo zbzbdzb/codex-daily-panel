@@ -25,11 +25,27 @@ internal static class MemoryTests
     {
         EvidenceRoundTrip();
         TimingIdentity();
+        InvalidFieldNames();
         await LargeMessages();
         await OtherBodies();
         await NestedBodies();
         await QuotaBurst();
         await RetainedEvidence();
+    }
+
+    private static void InvalidFieldNames()
+    {
+        foreach (int length in new[] { 800, 12_000 })
+        {
+            // A mismatching prefix can make NameEquals return before the
+            // escaped, unpaired surrogate. The original parser decodes each key.
+            string line = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"bad\\ud800\":0,\"text\":\""
+                + new string('x', length) + "\"}}";
+            if (!new EventParser().Parse(line, new SourceContext("s")).Malformed
+                || DailyToolTimingParser.TryProjectBody(Encoding.UTF8.GetBytes(line), new(), new("s"), out _))
+                throw new InvalidOperationException("The envelope path missed a malformed payload field name.");
+        }
+        Console.WriteLine("PASS: invalid Unicode in non-statistical field names reaches the original parser");
     }
 
     private static void TimingIdentity()

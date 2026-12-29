@@ -79,9 +79,10 @@ internal sealed class DailyToolTimingParser(string sourceKey)
                         labels.ReadContext(payload);
                     return true;
                 case "event_msg":
-                    // An escaped duplicate "type" could conceal token or lifecycle data.
+                    // Decode every key just as EventParser does. A prefix-only
+                    // mismatch can hide an invalid escape later in the name.
                     if (payload.ValueKind != JsonValueKind.Object ||
-                        payload.EnumerateObject().Count(p => p.NameEquals("type")) != 1) return false;
+                        payload.EnumerateObject().Count(p => p.Name == "type") != 1) return false;
                     if (inner is null or "task_aborted" or "turn_aborted") return false;
                     break;
             }
